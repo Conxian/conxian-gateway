@@ -56,7 +56,9 @@ id, so its idempotency key is derived from `meta.event_name` + `data.id`.
 ## Neon schema
 
 `migrations/0001_managed_api_keys.sql` — `managed_api_keys` (key hashes, never
-plaintext) + `billing_webhook_events` (idempotency ledger). Target project:
+plaintext) + `billing_webhook_events` (idempotency ledger).
+`migrations/0005_managed_api_keys_superseded_status.sql` — renames the retired
+status from `rotating` to `superseded` (see below). Target project:
 **Gateway** (`neon-project-<redacted>`). The tenant column is not globally unique;
 a partial unique index enforces at most one `active` key per tenant so the
 rotate flow works.
@@ -66,13 +68,51 @@ rotate flow works.
 1. **Mint** — on `subscription_created`: generate `cxn_agent_<32-hex>`, store
    only `SHA-256(key)` in `api_key_hash`, mark `active`.
 2. **Rotate** — on `subscription_updated` / manual `rotate`: retire the current
-   row (`rotating`), insert a new `active` row. The gateway resolves the new key
+   row (`superseded`), insert a new `active` row. The gateway resolves the new key
    by hash from the durable store on the next request (no env reload needed).
 3. **Revoke** — on `cancelled`/`expired`/`payment_failed`: set `revoked`.
 4. **Idempotency** — key the webhook on the MoR event `id`; a replay of an
    already-processed event is a no-op (enforced by the `billing_webhook_events`
    primary key). The event is recorded before provisioning so a crash cannot
    double-grant on retry.
+
+## Key status semantics
+
+`managed_api_keys.status` is `active`, `revoked` or `superseded`:
+
+- `active` — the single key a tenant may present; enforced by the partial unique
+  index. The auth path (`active_key` / `active_key_by_hash`) accepts **only**
+  this status.
+- `superseded` — the previous key after a rotate. It stops authenticating the
+  instant the new `active` row is inserted: there is **no grace window**, and the
+  name is chosen to say so (`rotating` previously implied one).
+- `revoked` — the key after cancellation/expiry/payment failure.
+
+## Ledger retention
+
+`billing_webhook_events` doubles as the replay guard, so rows must outlive the
+provider's retry window before any pruning could be considered. Measured retry
+windows (2026-11-29):
+
+| Provider | Retry behaviour | Source |
+|----------|-----------------|--------|
+| Paddle (recommended) | live: up to 60 attempts over ~2 days (`60 × n^1.1` s backoff); sandbox: 3 attempts within ~2 min | `developer.paddle.com/webhooks/about/respond-to-webhooks/#handle-retries` |
+| Lemon Squeezy (fallback) | up to 3 further attempts, exponential backoff (≈5 s / 25 s / 125 s), then dropped | `docs.lemonsqueezy.com/help/webhooks/webhook-requests` |
+
+Retention decision: keep events for **at least 30 days** (≥ 15× the longest
+documented retry window). No pruning is implemented today — each row is a few
+tens of bytes, so growth is negligible at the current one-row-per-event volume.
+Pruning, if ever added, must not delete rows newer than the 30-day floor.
+
+## Known gap: minted-key delivery to the buyer
+
+The webhook handler returns the minted key plaintext in the HTTP response body
+to the MoR (`{"status":"minted","api_key":"cxn_agent_…"}`). The caller is the
+signature-verified provider, **not** the subscriber, and neither provider
+forwards that body to the buyer. Delivering the key to a paying customer —
+email, a provider-hosted license-key field, or a subscriber-facing fetch
+endpoint authenticated by the checkout session — is an open product decision
+(Business #2147), not a code defect in the mint path.
 
 ## Gateway binding
 
