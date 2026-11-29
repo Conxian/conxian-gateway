@@ -60,11 +60,11 @@ services:
         fromDatabase:
           name: conxian-gateway-db
           property: connectionString
-      # No-card onboarding credential for POST /api/v1/onboard (operator lane).
-      - key: ONBOARDING_TOKEN
-        sync: false
-      # Open self-service signup lane. Set to "false" to withdraw the public
-      # endpoint without redeploying code; the route is simply not mounted.
+      # Optional managed-auth / onboarding / Merchant-of-Record credentials are
+      # NOT initial-creation prompts: they are added only through the protected
+      # operator channel when that operation is separately qualified. Omitted
+      # keys do not unmount code that reads them; the route simply stays off.
+      # Existing values are preserved.
       - key: SELF_SERVE_SIGNUP_ENABLED
         value: "true"
       # Global cap on tenants minted through the open lane (0 = uncapped).
@@ -73,19 +73,6 @@ services:
       # Public base the onboarding receipt derives each tenant endpoint from.
       - key: GATEWAY_PUBLIC_BASE_URL
         value: https://api.conxian-labs.com
-      # Signs the short-lived Fusion JWTs the managed-auth path accepts.
-      - key: FUSION_JWT_SECRET
-        sync: false
-      # Optional static managed API keys (JSON map). Leave unset to rely on
-      # durable keys minted by onboarding / billing / the MoR webhook.
-      - key: MANAGED_API_KEYS
-        sync: false
-      # Merchant-of-Record webhook (LemonSqueezy / Paddle) — the paid
-      # payment->entitlement loop. Unset leaves the webhook unmounted.
-      - key: MOR_PROVIDER
-        sync: false
-      - key: MOR_WEBHOOK_SECRET
-        sync: false
 
 databases:
   - name: conxian-gateway-db
