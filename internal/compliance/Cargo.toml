@@ -11,6 +11,7 @@ mock-integrations = []
 
 [dependencies]
 conxian_core = { path = "../../pkg/conxian-core" }
+lib-conxian-core = { workspace = true }
 serde.workspace = true
 serde_json = { workspace = true }
 anyhow.workspace = true
@@ -20,7 +21,7 @@ bitcoin = { workspace = true }
 hex = "0.4.3"
 rand = "0.10"
 chrono = { workspace = true }
-serde_jcs = "0.2.0"
+serde_jcs = "0.4.0"
 uuid = { version = "1.23.2", features = ["v4"] }
 tokio = { workspace = true, features = ["full"] }
 quick-xml = "0.42.0"

@@ -53,4 +53,31 @@ services:
         value: gateway.conxian.org
       - key: MANAGED_SUBSCRIBER_HOST
         value: api.conxian-labs.com
+      # --- Self-service onboarding / tenant lifecycle (Gateway #713) ---
+      # Durable store for tenants, managed keys and webhook idempotency. Without
+      # it the onboarding, billing and lifecycle routes stay unmounted.
+      - key: MOR_WEBHOOK_DATABASE_URL
+        fromDatabase:
+          name: conxian-gateway-db
+          property: connectionString
+      # Optional managed-auth / onboarding / Merchant-of-Record credentials are
+      # NOT initial-creation prompts: they are added only through the protected
+      # operator channel when that operation is separately qualified. Omitted
+      # keys do not unmount code that reads them; the route simply stays off.
+      # Existing values are preserved.
+      - key: SELF_SERVE_SIGNUP_ENABLED
+        value: "true"
+      # Global cap on tenants minted through the open lane (0 = uncapped).
+      - key: SELF_SERVE_MAX_TENANTS
+        value: "1000"
+      # Public base the onboarding receipt derives each tenant endpoint from.
+      - key: GATEWAY_PUBLIC_BASE_URL
+        value: https://api.conxian-labs.com
+
+databases:
+  - name: conxian-gateway-db
+    plan: free
+    region: oregon
+    databaseName: conxian_gateway
+    user: conxian_gateway
 

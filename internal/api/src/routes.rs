@@ -155,6 +155,14 @@ pub fn configure_routes(
         .route("/billing/verify", post(crate::billing::verify_handler))
         .route("/billing/quote", post(crate::billing::quote_handler))
         .route("/billing/balance", get(crate::billing::balance_handler))
+        // Protocol-fee meter (#974): the market SDK posts a priced fee report
+        // here after each settlement; the GET returns the gateway's own
+        // aggregated report. Read-only accounting — no value moves.
+        .route(
+            "/billing/fee-report",
+            post(crate::protocol_fee::submit_fee_report_handler)
+                .get(crate::protocol_fee::get_fee_report_handler),
+        )
         .with_state(state.clone());
 
     let token_for_admin = api_token.clone();
@@ -222,6 +230,11 @@ pub fn configure_routes(
         .route("/settlement/mbridge", post(handlers::ingress_mbridge))
         .route("/ingress/iso20022", post(handlers::ingress_iso20022))
         .route("/ingress/pain001", post(handlers::ingress_iso20022))
+        .route(
+            "/ingress/fdc3/payment",
+            post(handlers::ingress_fdc3_payment),
+        )
+        .route("/fdc3/payment", post(handlers::ingress_fdc3_payment))
         .route("/ingress/papss", post(handlers::ingress_papss))
         .route("/ingress/brics", post(handlers::ingress_brics))
         .route("/ingress/cips", post(handlers::ingress_cips))
@@ -309,6 +322,71 @@ pub fn configure_routes(
         }))
         .with_state(state.clone());
 
+    // Payment control (P16 maker-checker) and reference-matched collections
+    // (P17). Off by default: the routes are mounted only when
+    // `PAYMENT_CONTROL_ENABLED` is set, so an unconfigured deployment exposes
+    // nothing. The bearer layer is applied here for the same reason as ALEX —
+    // these routes carry their own state and are merged after auth.
+    let payment_routes = match crate::payment_control::from_env() {
+        Some(control) => {
+            let token_for_payments = api_token.clone();
+            let policy_for_payments = m2m_policy.clone();
+            Router::new()
+                .route(
+                    "/payments/intents",
+                    post(crate::payment_control::create_intent),
+                )
+                .route(
+                    "/payments/intents/{id}",
+                    get(crate::payment_control::get_intent),
+                )
+                .route(
+                    "/payments/intents/{id}/submit",
+                    post(crate::payment_control::submit_intent),
+                )
+                .route(
+                    "/payments/intents/{id}/approve",
+                    post(crate::payment_control::approve_intent),
+                )
+                .route(
+                    "/payments/intents/{id}/reject",
+                    post(crate::payment_control::reject_intent),
+                )
+                .route(
+                    "/payments/intents/{id}/release",
+                    post(crate::payment_control::release_intent),
+                )
+                .route(
+                    "/collections/references",
+                    post(crate::payment_control::issue_reference),
+                )
+                .route(
+                    "/collections/inbound",
+                    post(crate::payment_control::record_inbound),
+                )
+                .route(
+                    "/collections/statement",
+                    get(crate::payment_control::get_statement),
+                )
+                .route(
+                    "/payments/journal",
+                    get(crate::payment_control::get_journal),
+                )
+                .layer(axum::Extension(control))
+                .layer(middleware::from_fn(move |req, next| {
+                    auth_middleware(
+                        req,
+                        next,
+                        token_for_payments.clone(),
+                        policy_for_payments.clone(),
+                        server_start,
+                        token_ttl_seconds,
+                    )
+                }))
+        }
+        None => Router::new(),
+    };
+
     // Managed SaaS Gateway subscriber surface (`/api/v1/agent/*`), bound to
     // https://api.conxian-labs.com/v1/agent in production. Multi-tenant keys or
     // Fusion JWTs are accepted; legacy institutional bearer tokens remain valid.
@@ -359,6 +437,10 @@ pub fn configure_routes(
                     "/tenants/{tenant_id}/deploy",
                     post(crate::onboarding::post_deploy),
                 )
+                .route(
+                    "/tenants/{tenant_id}/purge",
+                    delete(crate::onboarding::purge_tenant),
+                )
                 .with_state(api.clone());
             let tenant_routes = Router::new()
                 .route(
@@ -368,6 +450,14 @@ pub fn configure_routes(
                 .route(
                     "/tenants/{tenant_id}/usage",
                     get(crate::onboarding::get_usage),
+                )
+                .route(
+                    "/tenants/{tenant_id}",
+                    get(crate::onboarding::get_tenant).delete(crate::onboarding::delete_tenant),
+                )
+                .route(
+                    "/tenants/{tenant_id}/terminate",
+                    post(crate::onboarding::terminate_tenant),
                 )
                 .route(
                     "/tenants/{tenant_id}/keys",
@@ -381,8 +471,20 @@ pub fn configure_routes(
                     managed_auth.clone(),
                     managed_auth_middleware,
                 ))
-                .with_state(api);
-            operator_routes.merge(tenant_routes)
+                .with_state(api.clone());
+            // Open, no-token self-service signup. Mounted only when explicitly
+            // enabled so the lane is off by default and cannot be opened by
+            // accident. The global tenant cap is enforced inside the handler.
+            let self_serve_routes = if api.self_serve_enabled {
+                Router::new()
+                    .route("/signup", post(crate::onboarding::post_signup))
+                    .with_state(api)
+            } else {
+                Router::new()
+            };
+            operator_routes
+                .merge(tenant_routes)
+                .merge(self_serve_routes)
         }
         None => Router::new(),
     };
@@ -397,8 +499,7 @@ pub fn configure_routes(
         Some(api) => Router::new()
             .route(
                 "/devices/{device_id}/desired-state",
-                get(crate::device::get_desired_state)
-                    .post(crate::device::put_desired_state),
+                get(crate::device::get_desired_state).post(crate::device::put_desired_state),
             )
             .route(
                 "/devices/{device_id}/report",
@@ -456,7 +557,8 @@ pub fn configure_routes(
                 .merge(webhook_routes)
                 .merge(onboarding_routes)
                 .merge(device_routes)
-                .merge(contribution_routes),
+                .merge(contribution_routes)
+                .merge(payment_routes),
         )
         .nest("/admin/v1", admin_routes)
         .with_state(state.clone())

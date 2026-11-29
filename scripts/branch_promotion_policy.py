@@ -14,7 +14,7 @@ from typing import Any
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ORDINARY_DEV_HEAD_RE = re.compile(
-    r"^(?:feat(?:ure)?|fix|docs|chore|hotfix|dependabot|jules|proof|agent|openhands)/[A-Za-z0-9._/-]+$|^(?:jules-[A-Za-z0-9._-]+)$"
+    r"^(?:feat(?:ure)?|fix|docs|chore|hotfix|dependabot|jules|proof|work|agent|openhands)/[A-Za-z0-9._/-]+$|^(?:jules-[A-Za-z0-9._-]+)$"
 )
 GENERATED_DEV_RE = re.compile(r"^promotion/dev-to-staged-([0-9a-f]{40})$")
 GENERATED_STAGED_RE = re.compile(r"^promotion/staged-to-main-([0-9a-f]{40})$")
@@ -152,7 +152,7 @@ def validate_pull_request(
     errors: list[str] = []
     body = ctx.body or ""
 
-    if any(ctx.head_ref.startswith(p) for p in ("jules-", "jules/")) and Path(".github/PULL_REQUEST_TEMPLATE.md").exists():
+    if any(ctx.head_ref.startswith(p) for p in ("jules-", "jules/", "work/")) and Path(".github/PULL_REQUEST_TEMPLATE.md").exists():
         template_text = Path(".github/PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
         if not body.strip():
             body = template_text
@@ -179,7 +179,7 @@ def validate_pull_request(
                 "hotfix/, dependabot/, agent/, or openhands/ branch names."
             )
 
-        if any(ctx.head_ref.startswith(p) for p in ("jules-", "jules/")):
+        if any(ctx.head_ref.startswith(p) for p in ("jules-", "jules/", "work/")):
             # Exempt automated agent branches targeting dev or automatically accept them
             return errors
 
