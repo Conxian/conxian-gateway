@@ -30,13 +30,10 @@ Synthetic policy fixture.
 #### Mainnet-only production scope
 Synthetic policy fixture.
 #### Contamination and residue proof
-Synthetic policy fixture.
+Residue scan result: PASS
 #### Successful production validation
-Synthetic policy fixture.
-#### Release-readiness sign-off
-Synthetic policy fixture.
-#### Owner accountability
-Synthetic policy fixture.
+CI run: https://github.com/Conxian/policy-test/actions/runs/123456789
+Required checks: green
 """
 EVIDENCE = (
     f"- Promotion source SHA: `{SOURCE}`\n"
