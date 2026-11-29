@@ -1,3 +1,7 @@
+// The OpenAPI document is one deeply nested `json!` literal; the default macro
+// recursion limit is too low for its current depth.
+#![recursion_limit = "256"]
+
 #[cfg(all(feature = "mock-integrations", not(any(debug_assertions, test))))]
 compile_error!("feature `mock-integrations` must not be enabled in release builds");
 
@@ -11,6 +15,7 @@ pub mod capabilities;
 pub mod contribution_ledger;
 pub mod contribution_store;
 pub mod credit_ledger;
+pub mod device;
 pub mod discovery;
 pub mod fiat;
 pub mod handlers;
@@ -24,6 +29,8 @@ pub mod nostr;
 pub mod nwc_backend;
 pub mod onboarding;
 pub mod onboarding_store;
+pub mod payment_control;
+pub mod protocol_fee;
 pub mod rate_limit;
 pub mod routes;
 pub mod sentinel;
