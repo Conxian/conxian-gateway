@@ -170,6 +170,7 @@ class PromotionHeadBindingTests(unittest.TestCase):
         for head, base, body in (
             ("fix/example", "dev", "### Feature -> dev promotion checklist"),
             ("proof/721-recompute-ceremony-countdown", "dev", "### Feature -> dev promotion checklist"),
+            ("work/fdc3-payment-migration", "dev", "### Feature -> dev promotion checklist"),
             ("dev", "staged", STAGED),
             ("staged", "main", MAIN),
             ("backmerge/main-to-staged", "staged", ""),
