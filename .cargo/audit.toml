@@ -8,6 +8,9 @@ stale = false
 # because it's a deep dependency of risc0/ark-relations.
 # Ignore unmaintained transitive proc-macro dependencies used by
 # Arkworks (ark-crypto-primitives, ark-ff) and RISC Zero (risc0-*).
+# Ignore crypto-bigint 0.5.5 (RUSTSEC-2026-0387): deep transitive dep
+# (bitcoin 0.32 -> k256/ecdsa 0.13 -> elliptic-curve 0.13 -> crypto-bigint 0.5).
+# Fixing it requires the deferred bitcoin 0.32->0.33 crate upgrade (#318).
 ignore = [
     "RUSTSEC-2025-0055",
     "RUSTSEC-2024-0388",
@@ -16,4 +19,5 @@ ignore = [
     "RUSTSEC-2026-0098",
     "RUSTSEC-2026-0099",
     "RUSTSEC-2026-0220",
+    "RUSTSEC-2026-0387",
 ]
