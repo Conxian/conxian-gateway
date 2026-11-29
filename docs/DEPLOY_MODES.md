@@ -7,11 +7,11 @@ never an unowned duplicate.
 | | Managed | Sovereign |
 |---|---|---|
 | Who operates it | Conxian-Labs | The client (self-managed), or Conxian-Labs under a managed-deployment contract (on-site, cloud, co-located) |
-| Provisioned by | Render service `conxian-gateway` (`srv-<redacted>`), autoDeploy from `main` | `conxian-cli init` / `docker compose up` from the client's own host, or the operator script `scripts/deploy-sovereign.sh` |
-| Public host | `gateway.conxian.org` (Cloudflare Worker `conxian-proxy` → Render) | The client's own hostname; the org reference instance is reachable only on its private `:3000` |
-| TLS / WAF | Cloudflare (proxied) | Client's perimeter |
-| Secrets | Render env vars | Client-held (`EnvironmentFile`, KMS/HSM) |
-| CD | Render autoDeploy on `main`; `deploy.yml` triggers + smoke-checks the managed host | Client pipeline; `scripts/deploy-sovereign.sh` is the reference systemd path |
+| Provisioned by | DigitalOcean droplet `conxian-gateway-node` (`161.35.222.194`, systemd `conxian-gateway`), shipped by `scripts/deploy-sovereign.sh` | `conxian-cli init` / `docker compose up` from the client's own host, or the operator script `scripts/deploy-sovereign.sh` |
+| Public host | `api.conxian-labs.com` and `gateway.conxian.org` (Cloudflare Worker `conxian-proxy` → droplet `:3000`) | The client's own hostname; the org reference instance is reachable only on its private `:3000` |
+| TLS / WAF | Cloudflare (proxied); the Worker → origin hop is HTTP on `:3000` | Client's perimeter |
+| Secrets | Droplet `/etc/conxian-gateway.env` | Client-held (`EnvironmentFile`, KMS/HSM) |
+| CD | `deploy.yml` smoke-checks the public surface; the binary is shipped with `scripts/deploy-sovereign.sh` | Client pipeline; `scripts/deploy-sovereign.sh` is the reference systemd path |
 | Cost model | Conxian operates; billed as a managed tier | Client's own infrastructure cost |
 
 ## Canonical rule
@@ -22,14 +22,15 @@ never an unowned duplicate.
 
 The org reference instances:
 
-- **Managed** — Render `conxian-gateway` → `https://gateway.conxian.org`. This is
-  the only instance with a public branded hostname. CI deploys and smoke-checks
-  **this** one.
-- **Sovereign reference** — DigitalOcean droplet `conxian-gateway-node`
-  (`161.35.222.194`, systemd `conxian-gateway`, `:3000`, no public DNS/TLS).
-  This demonstrates the self-managed lane. It is **not** a production target and
-  is **not** deployed by CI. Do not point a public hostname at it; to promote it
-  to a managed deployment, follow the managed row above.
+- **Managed** — DigitalOcean droplet `conxian-gateway-node` (`161.35.222.194`,
+  systemd `conxian-gateway`, `:3000`) behind the Cloudflare Worker
+  `conxian-proxy`, serving `https://api.conxian-labs.com` and
+  `https://gateway.conxian.org`. Promoted from the sovereign reference on
+  2026-11-29 after Render `conxian-gateway` was suspended for free-tier usage;
+  Render is no longer in the request path.
+- **Sovereign reference** — any client-hosted instance. `scripts/deploy-sovereign.sh`
+  is the reference systemd path; the org droplet above started as this lane and
+  is now the managed origin.
 
 ## Why this matters
 
@@ -39,7 +40,7 @@ one, and cost/ownership is untracked. See the preflight gate in
 `scripts/verify_deploy_preflight.py`, which fails when a provider service exists
 that no deployment-mode record claims.
 
-## Sovereign reference host (operator only)
+## Managed origin host
 
 ```bash
 # Build from the released source, ship, restart (see scripts/deploy-sovereign.sh)
@@ -53,9 +54,14 @@ The droplet runs the bare binary under systemd:
 - Listen `:3000`. Rollback keeps the previous binary at
   `/usr/local/bin/conxian-gateway.old.<ts>`.
 
-## Managed host (CI)
+## Public edge (CI)
 
-`.github/workflows/deploy.yml` triggers the Render deploy for
-`srv-<redacted>` after a `main` promotion and smoke-checks
-`https://gateway.conxian.org/api/v1/health` + `/api/v1/billing/balance`. It
-requires the `RENDER_DEPLOY_HOOK_URL` secret in the `production` environment.
+The Cloudflare Worker `conxian-proxy` (routes `api.conxian-labs.com/*` and
+`gateway.conxian.org/*`) forwards to `http://gateway-origin.conxian-labs.com:3000`,
+a DNS-only A record for the droplet. `.github/workflows/deploy.yml` smoke-checks
+`https://api.conxian-labs.com/api/v1/health`, `/api/v1/version` and
+`/api/v1/billing/balance`.
+
+Origin TLS is the remaining hardening step: install a Cloudflare Origin
+Certificate on the droplet and switch the Worker → origin hop to HTTPS with
+Full (strict). Until then the origin leg is HTTP on `:3000`.
