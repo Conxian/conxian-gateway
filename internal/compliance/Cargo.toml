@@ -11,6 +11,7 @@ mock-integrations = []
 
 [dependencies]
 conxian_core = { path = "../../pkg/conxian-core" }
+lib-conxian-core = { workspace = true }
 serde.workspace = true
 serde_json = { workspace = true }
 anyhow.workspace = true

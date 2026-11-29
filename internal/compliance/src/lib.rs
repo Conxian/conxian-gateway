@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod fdc3;
 pub mod identity;
 pub mod iso20022;
+pub mod netting;
 pub mod verifier;
 pub mod zkc;
 
