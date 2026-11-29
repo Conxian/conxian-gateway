@@ -1,12 +1,16 @@
 name: Deploy Gateway
 
-# Continuous delivery for the MANAGED gateway (Render service
-# the RENDER_SERVICE_ID repository variable -> https://gateway.conxian.org).
+# Continuous delivery for the MANAGED gateway.
 #
-# Gated on `main` so a deployment only follows a release that has cleared
-# dev -> staged -> main promotion and the release gate. The sovereign reference
-# droplet is intentionally NOT a target here; see docs/DEPLOY_MODES.md and
-# scripts/deploy-sovereign.sh.
+# The runtime origin is the DigitalOcean droplet `conxian-gateway-node`
+# (`161.35.222.194:3000`) behind the Cloudflare Worker `conxian-proxy`; see
+# docs/DEPLOY_MODES.md. The binary is shipped with scripts/deploy-sovereign.sh.
+#
+# The legacy Render deploy trigger is kept behind the `RENDER_DEPLOY_ENABLED`
+# repository variable and is off by default: Render `conxian-gateway` was
+# suspended for free-tier usage on 2026-11-28 and is no longer in the request
+# path. Gated on `main` so a deployment only follows a release that has cleared
+# dev -> staged -> main promotion and the release gate.
 
 on:
   push:
@@ -32,7 +36,7 @@ env:
   # Read from the repository variable so the real Render service id is
   # never hardcoded (a placeholder here silently 404s every deploy).
   RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
-  PUBLIC_BASE_URL: https://gateway.conxian.org
+  PUBLIC_BASE_URL: https://api.conxian-labs.com
 
 jobs:
   deploy:
@@ -41,6 +45,7 @@ jobs:
     environment: production
     steps:
       - name: Require managed deploy credential
+        if: vars.RENDER_DEPLOY_ENABLED == 'true'
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
@@ -51,6 +56,7 @@ jobs:
           fi
 
       - name: Trigger managed deploy
+        if: vars.RENDER_DEPLOY_ENABLED == 'true'
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
@@ -66,6 +72,7 @@ jobs:
           fi
 
       - name: Wait for managed deploy to go live
+        if: vars.RENDER_DEPLOY_ENABLED == 'true'
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: |
