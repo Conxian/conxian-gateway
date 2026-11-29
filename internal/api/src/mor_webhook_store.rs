@@ -52,7 +52,7 @@ impl KeyStore for PgKeyStore {
             KeyAction::Mint | KeyAction::Rotate => {
                 let (key, hash) = mint_key_material();
                 sqlx::query(
-                    "UPDATE managed_api_keys SET status = 'rotating', rotated_at = now() \
+                    "UPDATE managed_api_keys SET status = 'superseded', rotated_at = now() \
                      WHERE tenant_id = $1 AND status = 'active'",
                 )
                 .bind(&event.tenant_id)
@@ -143,7 +143,7 @@ impl KeyStore for PgKeyStore {
             .await
             .map_err(|e| format!("begin tx: {e}"))?;
         sqlx::query(
-            "UPDATE managed_api_keys SET status = 'rotating', rotated_at = now() \
+            "UPDATE managed_api_keys SET status = 'superseded', rotated_at = now() \
              WHERE tenant_id = $1 AND status = 'active'",
         )
         .bind(tenant_id)
@@ -211,6 +211,8 @@ pub const CONTRIBUTION_LEDGER_MIGRATION: &str =
     include_str!("../../../migrations/0003_contribution_ledger.sql");
 pub const BILLING_WEBHOOK_PROCESSED_AT_MIGRATION: &str =
     include_str!("../../../migrations/0004_billing_webhook_events_processed_at.sql");
+pub const MANAGED_API_KEYS_SUPERSEDED_STATUS_MIGRATION: &str =
+    include_str!("../../../migrations/0005_managed_api_keys_superseded_status.sql");
 
 /// Applies the idempotent schema migrations to `pool`.
 ///
@@ -226,6 +228,10 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), String> {
         (
             "0004_billing_webhook_events_processed_at",
             BILLING_WEBHOOK_PROCESSED_AT_MIGRATION,
+        ),
+        (
+            "0005_managed_api_keys_superseded_status",
+            MANAGED_API_KEYS_SUPERSEDED_STATUS_MIGRATION,
         ),
     ] {
         sqlx::raw_sql(sql)

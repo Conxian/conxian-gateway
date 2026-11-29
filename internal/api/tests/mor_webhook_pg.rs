@@ -130,6 +130,16 @@ async fn pg_key_store_mint_rotate_revoke_and_idempotency() {
     .await
     .unwrap();
     assert_eq!(active_count, 1, "exactly one active key per tenant");
+    // Rotation retires the previous key immediately: it must be `superseded`
+    // (no grace window), never left `active` or a misleading `rotating`.
+    let superseded_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM managed_api_keys WHERE tenant_id = $1 AND status = 'superseded'",
+    )
+    .bind(tenant)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(superseded_count, 1, "previous key retired as superseded");
 
     // Revoke: no active key remains.
     assert_eq!(
