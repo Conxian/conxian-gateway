@@ -33,6 +33,18 @@ MAINNET_PACK_RE = re.compile(
 )
 
 
+RESIDUE_PASS_RE = re.compile(
+    r"^[-*]?\s*Residue scan result:\s*`?(PASS|CLEAN)`?\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+CHECKS_GREEN_RE = re.compile(
+    r"^[-*]?\s*Required checks:\s*`?green`?\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+CI_RUN_URL_RE = re.compile(r"https://github\.com/[^\s)]+/actions/runs/[0-9]+")
+BODY_SHA_RE = re.compile(r"^[-*]\s*Promotion source SHA:\s*`?([0-9a-f]{40})`?\s*$", re.IGNORECASE | re.MULTILINE)
+
+
 @dataclass(frozen=True)
 class BootstrapException:
     """One PR-only escape hatch used to introduce this policy safely."""
@@ -140,6 +152,31 @@ def _validate_generated_evidence(
         errors.append("Generated candidate commit window must start at the recorded target-base SHA.")
 
 
+def _validate_system_gated_evidence(ctx: PullRequestContext, errors: list[str]) -> None:
+    body = ctx.body or ""
+    if not CI_RUN_URL_RE.search(body):
+        errors.append(
+            "System-gated evidence requires a CI run URL "
+            "(https://github.com/<org>/<repo>/actions/runs/<id>) for the promotion commit."
+        )
+    if not CHECKS_GREEN_RE.search(body):
+        errors.append(
+            "System-gated evidence requires a line 'Required checks: green'."
+        )
+    if not RESIDUE_PASS_RE.search(body):
+        errors.append(
+            "System-gated evidence requires a line 'Residue scan result: PASS'."
+        )
+    if ctx.head_ref.startswith("promotion/"):
+        recorded = BODY_SHA_RE.search(body)
+        if recorded is None:
+            errors.append("System-gated evidence requires a 'Promotion source SHA' line.")
+        elif not isinstance(ctx.head_sha, str) or recorded.group(1).lower() != ctx.head_sha.lower():
+            errors.append(
+                "System-gated evidence: recorded Promotion source SHA does not match the PR head."
+            )
+
+
 def validate_pull_request(
     ctx: PullRequestContext,
     bootstrap_exception: BootstrapException = BOOTSTRAP_EXCEPTION,
@@ -237,8 +274,6 @@ def validate_pull_request(
                 "Mainnet-only production scope",
                 "Contamination and residue proof",
                 "Successful production validation",
-                "Release-readiness sign-off",
-                "Owner accountability",
             )
             missing = [heading for heading in required_headings if not _has_heading(body, heading)]
             if missing:
@@ -258,6 +293,7 @@ def validate_pull_request(
                     + ", ".join(unfilled)
                     + "."
                 )
+            _validate_system_gated_evidence(ctx, errors)
         return errors
 
     errors.append("Branch Promotion Policy only accepts pull requests targeting dev, staged, or main.")
