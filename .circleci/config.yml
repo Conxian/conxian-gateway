@@ -1,31 +1,44 @@
-# CircleCI resolves a project's config from its DEFAULT branch when the project
-# is first set up, so this file has to exist on main for "Use Existing Config"
-# to succeed. The real pipelines (tests, image publishing) live on dev/staged;
-# this job only proves the lane is wired end to end and costs a few seconds.
+# CircleCI lane: activates as soon as the project is set up in CircleCI.
 version: 2.1
-
 jobs:
-  lane-check:
+  test:
     docker:
-      - image: cimg/base:current
-    resource_class: small
+      - image: cimg/rust:1.100.0
+    resource_class: medium
     steps:
       - checkout
       - run:
-          name: lane is wired
-          command: |
-            echo "CircleCI lane OK for $CIRCLE_PROJECT_REPONAME"
-            echo "branch=$CIRCLE_BRANCH commit=$CIRCLE_SHA1"
+          name: system deps
+          command: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libssl-dev > /dev/null
+      - restore_cache:
+          keys:
+            - cargo-{{ checksum "Cargo.lock" }}
       - run:
-          name: record where the real pipelines live
+          name: test
+          command: cargo test --locked --lib
+      - save_cache:
+          key: cargo-{{ checksum "Cargo.lock" }}
+          paths:
+            - ~/.cargo/registry
+            - target
+  js-tests:
+    docker:
+      - image: cimg/node:26.13.1
+    parallelism: 2
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: install
+          command: sudo npm install -g pnpm@11.28.9 && pnpm install --frozen-lockfile --ignore-scripts
+      - run:
+          name: install the Smarter Testing CLI
           command: |
-            git fetch --depth 1 origin dev 2>/dev/null || true
-            if git cat-file -e origin/dev:.circleci/config.yml 2>/dev/null; then
-              echo "dev carries a CircleCI config"; git show origin/dev:.circleci/config.yml | head -5
-            else
-              echo "dev carries no CircleCI config"
-            fi
-
+            curl -fLSs https://circle.ci/cli | sudo bash
+            circleci extension install testsuite
+      - run:
+          name: client-sdk tests (split by timing across nodes)
+          command: circleci testsuite run "js"
 workflows:
-  lane:
-    jobs: [lane-check]
+  ci:
+    jobs: [test, js-tests]
