@@ -133,6 +133,22 @@ jobs:
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"
 
+      - name: Refuse merge conflicts before publishing
+        if: steps.details.outputs.skip != 'true'
+        env:
+          SOURCE: ${{ steps.branches.outputs.source }}
+          TARGET: ${{ steps.branches.outputs.target }}
+          SOURCE_SHA: ${{ steps.details.outputs.source_sha }}
+          TARGET_SHA: ${{ steps.details.outputs.target_sha }}
+        run: |
+          set -euo pipefail
+          if ! git merge-tree --write-tree "$TARGET_SHA" "$SOURCE_SHA" >/tmp/promo_merge.out 2>&1; then
+            CONFLICTS=$(grep -E '^CONFLICT' /tmp/promo_merge.out | tr '\n' ' | ')
+            echo "::error::Merge conflict promoting ${SOURCE}@${SOURCE_SHA} into ${TARGET}@${TARGET_SHA}. Conflicting paths: ${CONFLICTS}. Reconcile the ${SOURCE}/${TARGET} branches first; do NOT push a resolution commit onto the immutable promotion/* branch (the branch-promotion policy rejects a rewritten head)."
+            exit 1
+          fi
+          echo "::notice::No merge conflict promoting ${SOURCE} -> ${TARGET}."
+
       - name: Detect exact existing candidate PR
         if: steps.details.outputs.skip != 'true'
         id: existing
