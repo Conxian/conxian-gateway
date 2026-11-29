@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS managed_api_keys (
     tier            TEXT        NOT NULL DEFAULT 'managed',
     api_key_hash    TEXT        NOT NULL,   -- SHA-256 hex of the live key (never store plaintext)
     status          TEXT        NOT NULL DEFAULT 'active'
-                    CHECK (status IN ('active', 'revoked', 'rotating')),
+                    CHECK (status IN ('active', 'revoked', 'superseded')),
     plan            TEXT        NOT NULL DEFAULT 'monthly',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     rotated_at      TIMESTAMPTZ,
