@@ -213,9 +213,16 @@ pub async fn put_desired_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    fn env_lock() -> &'static Mutex<()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        &LOCK
+    }
 
     #[test]
     fn from_env_is_none_without_keys() {
+        let _guard = env_lock().lock().unwrap();
         std::env::remove_var("DEVICE_MANIFEST_SIGNING_KEY");
         std::env::remove_var("DEVICE_ENROLLMENT_TOKEN");
         assert!(DeviceApi::from_env(Arc::new(DeviceRegistry::new())).is_none());
@@ -223,6 +230,7 @@ mod tests {
 
     #[test]
     fn sign_produces_a_verifiable_manifest() {
+        let _guard = env_lock().lock().unwrap();
         std::env::set_var(
             "DEVICE_MANIFEST_SIGNING_KEY",
             "1111111111111111111111111111111111111111111111111111111111111111",
