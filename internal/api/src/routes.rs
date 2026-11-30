@@ -130,12 +130,14 @@ pub fn configure_routes(
 ) -> Router {
     let token_for_auth = api_token.clone();
     let token_for_alex = api_token.clone();
+    let token_for_bitflow = api_token.clone();
 
     // M2M bearer-auth policy (legacy / dual / jwt), resolved once from the
     // environment and shared by every authenticated route.
     let m2m_policy = std::sync::Arc::new(M2mAuthPolicy::from_env());
     let policy_for_auth = m2m_policy.clone();
     let policy_for_alex = m2m_policy.clone();
+    let policy_for_bitflow = m2m_policy.clone();
     let policy_for_admin = m2m_policy.clone();
 
     // Durable managed-key store, shared by the MoR webhook receiver and the
@@ -387,6 +389,24 @@ pub fn configure_routes(
         None => Router::new(),
     };
 
+    // Bitflow is the second registered venue. Same posture as ALEX: bearer
+    // authenticated, no paid/x402 boundary, preparation only, execution stably
+    // disabled.
+    let bitflow_routes = Router::new()
+        .route("/bitflow/prepare", post(handlers::prepare_bitflow_swap))
+        .route("/bitflow/swap", post(handlers::execute_bitflow_swap))
+        .layer(middleware::from_fn(move |req, next| {
+            auth_middleware(
+                req,
+                next,
+                token_for_bitflow.clone(),
+                policy_for_bitflow.clone(),
+                server_start,
+                token_ttl_seconds,
+            )
+        }))
+        .with_state(state.clone());
+
     // Managed SaaS Gateway subscriber surface (`/api/v1/agent/*`), bound to
     // https://api.conxian-labs.com/v1/agent in production. Multi-tenant keys or
     // Fusion JWTs are accepted; legacy institutional bearer tokens remain valid.
@@ -553,6 +573,7 @@ pub fn configure_routes(
             public_routes
                 .merge(private_routes)
                 .merge(alex_routes)
+                .merge(bitflow_routes)
                 .merge(managed_routes)
                 .merge(webhook_routes)
                 .merge(onboarding_routes)
