@@ -2764,3 +2764,80 @@ mod settlement_tests {
         assert!(!commit_called.load(Ordering::SeqCst));
     }
 }
+
+/// Bitflow preparation is fail-closed exactly like ALEX: no manifest means the
+/// route answers 503, and an unverified quote answers 409. It cannot execute.
+pub async fn prepare_bitflow_swap(
+    State(state): State<AppState>,
+    Json(payload): Json<crate::VenueSwapRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    use conxian_engine::stacks::venue::VenuePrepareError;
+    match state.bitflow_preparer.prepare(payload, now_unix()).await {
+        Ok(prepared) => Ok(Json(json!({
+            "status": "unsigned_prepared",
+            "venue": prepared.venue_id,
+            "intent": prepared.intent,
+            "signing": "disabled",
+            "broadcast": "disabled"
+        }))),
+        Err(error) => {
+            let (status, code, message) = match error {
+                VenuePrepareError::ManifestUnavailable(_) => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "BITFLOW_MANIFEST_UNAVAILABLE",
+                    "Bitflow prepare is disabled because no verified venue manifest is loaded",
+                ),
+                VenuePrepareError::ManifestInvalid(_) => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "BITFLOW_MANIFEST_INVALID_OR_STALE",
+                    "Bitflow prepare is disabled because venue evidence is invalid or stale",
+                ),
+                VenuePrepareError::EvidenceUnavailable(_) => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "BITFLOW_EVIDENCE_UNAVAILABLE",
+                    "Bitflow prepare is disabled because quote evidence is unavailable or stale",
+                ),
+                VenuePrepareError::VerificationRequired(_) => (
+                    StatusCode::CONFLICT,
+                    "BITFLOW_VERIFICATION_REQUIRED",
+                    "Bitflow quote or exposure evidence is unverified; shadow observation only",
+                ),
+                VenuePrepareError::ProfileMismatch(_) => (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "BITFLOW_PROFILE_MISMATCH",
+                    "Bitflow client is not wired for the Bitflow venue profile",
+                ),
+                VenuePrepareError::PolicyRejected(_, _) => (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "BITFLOW_POLICY_REJECTED",
+                    "Bitflow settlement policy rejected the request",
+                ),
+                VenuePrepareError::InvalidAmount(_) => (
+                    StatusCode::BAD_REQUEST,
+                    "BITFLOW_INVALID_AMOUNT",
+                    "amount must be nonzero",
+                ),
+                VenuePrepareError::InvalidMinimumOutput(_) => (
+                    StatusCode::BAD_REQUEST,
+                    "BITFLOW_INVALID_MIN_DY",
+                    "min_dy must be present and nonzero",
+                ),
+            };
+            Err((status, Json(json!({ "code": code, "error": message }))))
+        }
+    }
+}
+
+pub async fn execute_bitflow_swap(
+    _headers: HeaderMap,
+    State(_state): State<AppState>,
+    Json(_payload): Json<crate::VenueSwapRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    Err((
+        StatusCode::CONFLICT,
+        Json(json!({
+            "code": "BITFLOW_EXECUTION_DISABLED",
+            "error": "Bitflow execution is disabled; use /api/v1/bitflow/prepare for the policy-gated unsigned boundary"
+        })),
+    ))
+}

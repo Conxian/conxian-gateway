@@ -308,6 +308,16 @@ async fn main() -> anyhow::Result<()> {
         alex_manifest,
     ));
 
+    // Bitflow is registered but not enabled: no operator manifest is shipped and
+    // no quote endpoint is invented, so every preparation stops at 503/409.
+    let bitflow_preparer = Arc::new(
+        conxian_engine::stacks::venue::VenuePreparationService::disabled(
+            &conxian_core::bitflow_settlement::BITFLOW_VENUE_PROFILE,
+            Arc::new(conxian_engine::stacks::bitflow::BitflowClient::disabled())
+                as Arc<dyn conxian_engine::stacks::venue::VenueQuoteClient>,
+        ),
+    );
+
     // Initialize Treasury monitor
     let treasury_monitor = TreasuryMonitor::new(state.clone(), 60, alex_client.clone());
 
@@ -447,6 +457,7 @@ async fn main() -> anyhow::Result<()> {
         verifier,
         alex: alex_client,
         alex_preparer,
+        bitflow_preparer,
         lightning: new_lightning_adapter_from_env(),
         fiat_webhook_secret: config.fiat_webhook_secret.clone(),
         settlement_ingress_secret: config.settlement_ingress_secret.clone(),

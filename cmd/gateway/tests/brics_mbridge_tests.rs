@@ -226,6 +226,13 @@ async fn test_ingress_mbridge_api_route() {
             compliance as Arc<dyn conxian_compliance::CoreVerifier>,
             multi_chain.clone(),
         )),
+        bitflow_preparer: Arc::new(
+            conxian_engine::stacks::venue::VenuePreparationService::disabled(
+                &conxian_core::bitflow_settlement::BITFLOW_VENUE_PROFILE,
+                Arc::new(conxian_engine::stacks::bitflow::BitflowClient::disabled())
+                    as Arc<dyn conxian_engine::stacks::venue::VenueQuoteClient>,
+            ),
+        ),
         alex_preparer: Arc::new(
             conxian_engine::stacks::alex::AlexPreparationService::disabled(alex.clone()),
         ),
