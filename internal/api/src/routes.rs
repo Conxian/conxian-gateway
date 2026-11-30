@@ -73,7 +73,13 @@ pub async fn init_managed_store() -> Result<(), String> {
         .map_err(|e| format!("connect managed store: {e}"))?;
     crate::mor_webhook_store::run_migrations(&pool).await?;
     crate::metered_usage_store::set_global(Some(std::sync::Arc::new(
-        crate::metered_usage_store::MeteredUsageStore::new(pool),
+        crate::metered_usage_store::MeteredUsageStore::new(pool.clone()),
+    )));
+    crate::tenant_customer_store::set_global(Some(std::sync::Arc::new(
+        crate::tenant_customer_store::TenantCustomerStore::new(pool.clone()),
+    )));
+    crate::metered_charge_store::set_global(Some(std::sync::Arc::new(
+        crate::metered_charge_store::MeteredChargeStore::new(pool),
     )));
     Ok(())
 }
@@ -224,6 +230,18 @@ pub fn configure_routes(
         .route(
             "/billing/usage/{tenant_id}",
             get(crate::usage_meter::get_usage),
+        )
+        .route(
+            "/billing/metered/{tenant_id}",
+            get(crate::metered_invoice::get_metered_amount),
+        )
+        .route(
+            "/billing/invoice/charge/{tenant_id}",
+            post(crate::metered_invoice::charge_metered_amount),
+        )
+        .route(
+            "/billing/invoice/charge-cycle",
+            post(crate::metered_invoice::charge_cycle),
         )
         .route("/fiat/session", post(handlers::create_fiat_session))
         .route("/fiat/webhook", post(handlers::verify_fiat_webhook))
