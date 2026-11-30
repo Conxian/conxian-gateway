@@ -31,6 +31,10 @@ pub const USAGE_PERIOD_SECONDS: u64 = BILLING_PERIOD_SECONDS;
 pub enum UsageKind {
     /// One authenticated managed request.
     ManagedRequest,
+    /// One relayed message (Nostr Wallet Connect relay).
+    RelayMessage,
+    /// One RWA (real-world-asset) machine revenue verification.
+    RwaVerification,
     /// One settlement operation carried by the gateway.
     SettlementOp,
 }
@@ -42,6 +46,8 @@ pub struct PeriodUsage {
     pub period_start: u64,
     pub period_end: u64,
     pub managed_requests: u64,
+    pub relay_messages: u64,
+    pub rwa_verifications: u64,
     pub settlement_ops: u64,
 }
 
@@ -52,12 +58,17 @@ impl PeriodUsage {
             period_start,
             period_end: period_start.saturating_add(USAGE_PERIOD_SECONDS),
             managed_requests: 0,
+            relay_messages: 0,
+            rwa_verifications: 0,
             settlement_ops: 0,
         }
     }
 
     pub fn total_units(&self) -> u64 {
-        self.managed_requests.saturating_add(self.settlement_ops)
+        self.managed_requests
+            .saturating_add(self.relay_messages)
+            .saturating_add(self.rwa_verifications)
+            .saturating_add(self.settlement_ops)
     }
 }
 
@@ -65,6 +76,32 @@ impl PeriodUsage {
 pub fn period_bounds(now_epoch_secs: u64) -> (u64, u64) {
     let start = now_epoch_secs - (now_epoch_secs % USAGE_PERIOD_SECONDS);
     (start, start.saturating_add(USAGE_PERIOD_SECONDS))
+}
+
+/// Map a managed request path to the specific priced operation it performed.
+///
+/// The rate card prices three operations (relay, RWA verification, settlement);
+/// everything else is a generic managed request. Returns `None` for paths that
+/// are not one of the three, so callers only bump the priced counters.
+pub fn operation_kind_for_path(path: &str) -> Option<UsageKind> {
+    let path = path.trim_start_matches('/');
+    if path == "nwc/relay" {
+        return Some(UsageKind::RelayMessage);
+    }
+    if path == "rwa/machine/verify-revenue" {
+        return Some(UsageKind::RwaVerification);
+    }
+    if path == "settle"
+        || path == "agent/settle"
+        || path == "m2m/settle"
+        || path.starts_with("settlement/")
+        || path.starts_with("ingress/")
+        || path.starts_with("iso20022/")
+        || path == "fdc3/payment"
+    {
+        return Some(UsageKind::SettlementOp);
+    }
+    None
 }
 
 pub trait UsageMeter: Send + Sync {
@@ -98,6 +135,12 @@ impl UsageMeter for InMemoryUsageMeter {
         match kind {
             UsageKind::ManagedRequest => {
                 entry.managed_requests = entry.managed_requests.saturating_add(1)
+            }
+            UsageKind::RelayMessage => {
+                entry.relay_messages = entry.relay_messages.saturating_add(1)
+            }
+            UsageKind::RwaVerification => {
+                entry.rwa_verifications = entry.rwa_verifications.saturating_add(1)
             }
             UsageKind::SettlementOp => {
                 entry.settlement_ops = entry.settlement_ops.saturating_add(1)
@@ -181,10 +224,12 @@ pub async fn get_usage(
         "period_start": usage.period_start,
         "period_end": usage.period_end,
         "managed_requests": usage.managed_requests,
+        "relay_messages": usage.relay_messages,
+        "rwa_verifications": usage.rwa_verifications,
         "settlement_ops": usage.settlement_ops,
         "total_units": usage.total_units(),
         "rated": false,
-        "reason": "no agreed rate for a managed request (#2021); counts only",
+        "reason": "counts only; the relay/RWA/settlement rates are applied at invoice time",
     })))
 }
 
@@ -209,14 +254,43 @@ mod tests {
         let now = 1_800_000_001;
         meter.record("tenant-a", UsageKind::ManagedRequest, now);
         meter.record("tenant-a", UsageKind::ManagedRequest, now);
+        meter.record("tenant-a", UsageKind::RelayMessage, now);
+        meter.record("tenant-a", UsageKind::RwaVerification, now);
         meter.record("tenant-a", UsageKind::SettlementOp, now);
 
         let usage = meter.period("tenant-a", now);
         assert_eq!(usage.managed_requests, 2);
+        assert_eq!(usage.relay_messages, 1);
+        assert_eq!(usage.rwa_verifications, 1);
         assert_eq!(usage.settlement_ops, 1);
-        assert_eq!(usage.total_units(), 3);
+        assert_eq!(usage.total_units(), 5);
         assert_eq!(usage.tenant_id, "tenant-a");
         assert_eq!(usage.period_start, period_bounds(now).0);
+    }
+
+    #[test]
+    fn operation_kind_is_derived_from_path() {
+        use UsageKind::*;
+        assert_eq!(operation_kind_for_path("/nwc/relay"), Some(RelayMessage));
+        assert_eq!(
+            operation_kind_for_path("/rwa/machine/verify-revenue"),
+            Some(RwaVerification)
+        );
+        for path in [
+            "/settle",
+            "/agent/settle",
+            "/m2m/settle",
+            "/settlement/papss",
+            "/settlement/brics",
+            "/ingress/iso20022",
+            "/iso20022/pacs008",
+            "/fdc3/payment",
+        ] {
+            assert_eq!(operation_kind_for_path(path), Some(SettlementOp), "{path}");
+        }
+        assert_eq!(operation_kind_for_path("/health"), None);
+        assert_eq!(operation_kind_for_path("/billing/balance"), None);
+        assert_eq!(operation_kind_for_path("/verify"), None);
     }
 
     #[test]

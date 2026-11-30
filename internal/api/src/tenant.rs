@@ -368,6 +368,15 @@ pub async fn managed_auth_middleware(
     );
     let started = Instant::now();
     let response = next.run(req).await;
+    // A priced operation (relay / RWA / settlement) is counted only when it
+    // succeeds; a failed attempt is not a billable unit. The generic
+    // `ManagedRequest` count above is the request-level tally; this is the
+    // operation-level tally the rate card actually prices.
+    if response.status().is_success() {
+        if let Some(kind) = crate::usage_meter::operation_kind_for_path(&path) {
+            crate::usage_meter::record_for_tenant(&tenant.tenant_id, kind);
+        }
+    }
     info!(
         audit_event_id = %audit_event_id,
         tenant = %auth.sentinel.redact(&tenant.tenant_id),
