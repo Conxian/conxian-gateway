@@ -360,6 +360,12 @@ pub async fn managed_auth_middleware(
     let method = req.method().clone();
     let path = req.uri().path().to_owned();
     req.extensions_mut().insert(tenant.clone());
+    // Metering is a no-op unless USAGE_METERING_ENABLED is set; the count
+    // belongs to the tenant that authenticated, not to the shared bearer.
+    crate::usage_meter::record_for_tenant(
+        &tenant.tenant_id,
+        crate::usage_meter::UsageKind::ManagedRequest,
+    );
     let started = Instant::now();
     let response = next.run(req).await;
     info!(

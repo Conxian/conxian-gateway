@@ -210,6 +210,10 @@ pub fn configure_routes(
             "/identity/resolve/machine",
             post(handlers::resolve_machine_identity),
         )
+        .route(
+            "/billing/usage/{tenant_id}",
+            get(crate::usage_meter::get_usage),
+        )
         .route("/fiat/session", post(handlers::create_fiat_session))
         .route("/fiat/webhook", post(handlers::verify_fiat_webhook))
         .route("/a2p/otp", post(handlers::send_otp))
