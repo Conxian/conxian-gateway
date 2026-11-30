@@ -22,6 +22,7 @@ pub mod handlers;
 pub mod lightning;
 pub mod m2m_auth;
 pub mod mempool_telemetry;
+pub mod metered_usage_store;
 pub mod middleware;
 pub mod mor_webhook;
 pub mod mor_webhook_store;

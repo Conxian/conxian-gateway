@@ -213,6 +213,8 @@ pub const BILLING_WEBHOOK_PROCESSED_AT_MIGRATION: &str =
     include_str!("../../../migrations/0004_billing_webhook_events_processed_at.sql");
 pub const MANAGED_API_KEYS_SUPERSEDED_STATUS_MIGRATION: &str =
     include_str!("../../../migrations/0005_managed_api_keys_superseded_status.sql");
+pub const METERED_USAGE_MIGRATION: &str =
+    include_str!("../../../migrations/0006_metered_usage.sql");
 
 /// Applies the idempotent schema migrations to `pool`.
 ///
@@ -233,6 +235,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), String> {
             "0005_managed_api_keys_superseded_status",
             MANAGED_API_KEYS_SUPERSEDED_STATUS_MIGRATION,
         ),
+        ("0006_metered_usage", METERED_USAGE_MIGRATION),
     ] {
         sqlx::raw_sql(sql)
             .execute(pool)
