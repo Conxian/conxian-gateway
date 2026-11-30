@@ -272,7 +272,13 @@ async fn charge_tenant_for_period(
     };
 
     let reference = metered_reference(tenant_id, period_start);
-    let body = metered_charge_body(&config, tenant_id, &email, amount.zar_cents as i64, &reference);
+    let body = metered_charge_body(
+        &config,
+        tenant_id,
+        &email,
+        amount.zar_cents as i64,
+        &reference,
+    );
     let client = reqwest::Client::new();
     let response = client
         .post(format!("{}/transaction/initialize", config.api_base))
@@ -353,10 +359,9 @@ pub async fn charge_metered_amount(
 /// complete, uncharged period. This is the period-end trigger target: it walks
 /// whatever is due (including periods missed during an outage) and is
 /// idempotent, so a cron/operator may call it as often as it likes.
-pub async fn charge_cycle() -> Result<
-    axum::Json<serde_json::Value>,
-    (axum::http::StatusCode, axum::Json<serde_json::Value>),
-> {
+pub async fn charge_cycle(
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
     let Some(charge_store) = crate::metered_charge_store::global() else {
         return Err((
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
@@ -484,6 +489,8 @@ mod tests {
         assert_ne!(a, different_tenant);
         assert_ne!(a, different_period);
         // Paystack references are alphanumeric plus `-` and `_`.
-        assert!(a.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
     }
 }
