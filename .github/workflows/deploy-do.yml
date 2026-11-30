@@ -1,14 +1,16 @@
 name: Deploy Gateway (DigitalOcean)
 
-# The managed gateway runs on the DigitalOcean droplet `conxian-gateway-node`
-# behind the Cloudflare Worker `conxian-proxy`. Until now no workflow could reach
-# that host: `deploy.yml` triggers Render, and Render has no services left
-# (`GET /v1/services` -> [] on 2026-11-30). Every configuration drift on the
-# running gateway — including the Lightning invoice backend that blocks
-# subscriptions — therefore had no deployable fix.
+# The managed gateway runs as a systemd binary on the DigitalOcean droplet
+# `conxian-gateway-node` (`/usr/local/bin/conxian-gateway`, unit
+# `conxian-gateway.service`), behind the Cloudflare Tunnel that `conxian-proxy`
+# routes to. Measured 2026-11-30: the host has no Docker, no cargo and no git
+# checkout — the running binary was hand-copied on 2026-11-01 — and `deploy.yml`
+# triggers Render, which has no services. So nothing could redeploy the gateway,
+# which is why its Lightning invoice backend has stayed misconfigured.
 #
-# This is that path. It fails closed when the credentials are absent, so it
-# cannot report a deployment it did not perform.
+# This builds on the runner (the 1 GB droplet cannot compile this crate) and
+# installs the binary over SSH, restarting the unit. It fails closed when the
+# credentials are absent, so it cannot report a deployment it did not perform.
 
 on:
   workflow_dispatch:
@@ -17,10 +19,6 @@ on:
         description: 'Git ref to deploy (default: the triggering ref)'
         required: false
         default: ''
-      restart_only:
-        description: 'Restart the running containers without rebuilding'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -31,10 +29,12 @@ concurrency:
 
 env:
   PUBLIC_BASE_URL: https://api.conxian-labs.com
+  REMOTE_BIN: /usr/local/bin/conxian-gateway
+  UNIT: conxian-gateway
 
 jobs:
   deploy:
-    name: Deploy to the droplet and smoke-check
+    name: Build, install and smoke-check
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -43,20 +43,20 @@ jobs:
           HOST: ${{ secrets.DO_DEPLOY_HOST }}
           USER: ${{ secrets.DO_DEPLOY_USER }}
           KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
-          PATH_: ${{ secrets.DO_DEPLOY_PATH }}
         run: |
           set -euo pipefail
           missing=0
-          for v in HOST USER KEY PATH_; do
-            if [[ -z "${!v}" ]]; then echo "error: DO_DEPLOY_${v%_*} is not configured in the production environment" >&2; missing=1; fi
+          for v in HOST USER KEY; do
+            if [[ -z "${!v}" ]]; then echo "error: ${v} is not configured in the production environment" >&2; missing=1; fi
           done
           exit "${missing}"
 
-      - name: Checkout
-        if: inputs.restart_only == false
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref || github.ref }}
+
+      - name: Build the release binary
+        run: cargo build --release --locked --bin gateway
 
       - name: Install SSH key
         env:
@@ -69,25 +69,23 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Deploy
+      - name: Install and restart
         env:
           HOST: ${{ secrets.DO_DEPLOY_HOST }}
           USER: ${{ secrets.DO_DEPLOY_USER }}
-          PATH_: ${{ secrets.DO_DEPLOY_PATH }}
-          REF: ${{ inputs.ref || github.ref_name }}
-          RESTART_ONLY: ${{ inputs.restart_only }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" bash -s -- "${PATH_}" "${REF}" "${RESTART_ONLY}" <<'REMOTE'
+          scp -i ~/.ssh/id_deploy target/release/gateway "${USER}@${HOST}:/tmp/conxian-gateway.new"
+          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" bash -s -- "${SHA}" <<'REMOTE'
           set -euo pipefail
-          cd "$1"
-          if [[ "${3:-false}" != "true" ]]; then
-            git fetch --depth 1 origin "$2"
-            git checkout --detach FETCH_HEAD
-            docker compose pull
-          fi
-          docker compose up -d --remove-orphans
-          docker compose ps
+          install -m 0755 /tmp/conxian-gateway.new /usr/local/bin/conxian-gateway
+          rm -f /tmp/conxian-gateway.new
+          echo "$1" > /etc/conxian-gateway.deployed-sha
+          systemctl restart conxian-gateway
+          sleep 3
+          systemctl is-active conxian-gateway
+          curl -fsS -o /dev/null http://127.0.0.1:3000/api/v1/health
           REMOTE
 
       - name: Smoke-check the public surface
