@@ -39,6 +39,7 @@ pub mod routes;
 pub mod sentinel;
 pub mod shadow_observation;
 pub mod tenant;
+pub mod tenant_customer_store;
 pub mod usage_meter;
 pub mod world_id;
 pub mod x402;
