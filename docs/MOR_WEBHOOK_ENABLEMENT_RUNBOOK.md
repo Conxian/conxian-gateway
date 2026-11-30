@@ -90,7 +90,7 @@ through the protected channel, never committed:
 
 | Variable | Value |
 |----------|-------|
-| `MOR_PROVIDER` | `paddle` (recommended) or `lemonsqueezy` (fallback) |
+| `MOR_PROVIDER` | `paystack` (selected 2026-11-30), `paddle`, or `lemonsqueezy` (retired 2027-03-31) |
 | `MOR_WEBHOOK_SECRET` | the MoR webhook signing secret for this destination |
 | `MOR_WEBHOOK_DATABASE_URL` | Neon connection string for the key store (same database as step 1) |
 
