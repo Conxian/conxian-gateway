@@ -156,6 +156,13 @@ pub fn configure_routes(
         )
         .route("/billing/verify", post(crate::billing::verify_handler))
         .route("/billing/quote", post(crate::billing::quote_handler))
+        // Card checkout: returns a Paystack hosted-checkout URL stamped with the
+        // tenant. The price is server-side; the request names only a tenant and
+        // an email. 503 when the rail has no plan and no amount.
+        .route(
+            "/billing/paystack/checkout",
+            post(crate::paystack_checkout::checkout_handler),
+        )
         .route("/billing/balance", get(crate::billing::balance_handler))
         // Protocol-fee meter (#974): the market SDK posts a priced fee report
         // here after each settlement; the GET returns the gateway's own
