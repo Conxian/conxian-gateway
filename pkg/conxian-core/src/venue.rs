@@ -67,7 +67,6 @@ impl VenueNetwork {
             Self::Testnet => "testnet",
         }
     }
-
 }
 
 /// Classification of the source used to construct a quote or venue
@@ -388,7 +387,9 @@ impl VerifiedVenueManifest {
         now_epoch_secs: u64,
         profile: &VenueProfile,
     ) -> Result<(), VenueManifestRejection> {
-        self.manifest.verify_at_in(now_epoch_secs, profile).map(|_| ())
+        self.manifest
+            .verify_at_in(now_epoch_secs, profile)
+            .map(|_| ())
     }
 }
 
@@ -946,7 +947,6 @@ pub enum VenuePolicyRejection {
     #[error("venue policy rejected: policy configuration is invalid")]
     InvalidPolicyConfig,
 }
-
 
 #[cfg(test)]
 mod neutrality_tests {

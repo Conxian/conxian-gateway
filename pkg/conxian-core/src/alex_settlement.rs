@@ -10,27 +10,18 @@
 use crate::venue::{VenueProfile, VENUE_EXPOSURE_SAFETY_CEILING_BPS};
 
 pub use crate::venue::{
-    VerifiedVenueManifest as VerifiedAlexVenueManifest,
-    VenueAdminState as AlexAdminState,
-    VenueAllowlistEntry as AlexVenueAllowlistEntry,
-    VenueAssetRef as AlexAssetRef,
-    VenueExposureSnapshot as AlexExposureSnapshot,
-    VenueHelperRef as AlexHelperRef,
-    VenueIntentStatus as AlexIntentStatus,
-    VenueManifest as AlexVenueManifest,
-    VenueManifestRejection as AlexManifestRejection,
-    VenueNetwork as AlexNetwork,
-    VenuePolicy as AlexSettlementPolicy,
-    VenuePolicyDecision as AlexPolicyDecision,
-    VenuePolicyRejection as AlexPolicyRejection,
-    VenuePoolRef as AlexPoolRef,
-    VenuePrincipal as AlexPrincipal,
-    VenueQuoteSnapshot as AlexQuoteSnapshot,
-    VenueSettlementRequest as AlexSettlementRequest,
-    VenueSnapshot as AlexVenueSnapshot,
-    VenueSourceClass as AlexSourceClass,
+    VenueAdminState as AlexAdminState, VenueAllowlistEntry as AlexVenueAllowlistEntry,
+    VenueAssetRef as AlexAssetRef, VenueExposureSnapshot as AlexExposureSnapshot,
+    VenueHelperRef as AlexHelperRef, VenueIntentStatus as AlexIntentStatus,
+    VenueManifest as AlexVenueManifest, VenueManifestRejection as AlexManifestRejection,
+    VenueNetwork as AlexNetwork, VenuePolicy as AlexSettlementPolicy,
+    VenuePolicyDecision as AlexPolicyDecision, VenuePolicyRejection as AlexPolicyRejection,
+    VenuePoolRef as AlexPoolRef, VenuePrincipal as AlexPrincipal,
+    VenueQuoteSnapshot as AlexQuoteSnapshot, VenueSettlementRequest as AlexSettlementRequest,
+    VenueSnapshot as AlexVenueSnapshot, VenueSourceClass as AlexSourceClass,
     VenueSourceSnapshot as AlexSourceSnapshot,
     VenueUnsignedSettlementIntent as AlexUnsignedSettlementIntent,
+    VerifiedVenueManifest as VerifiedAlexVenueManifest,
 };
 
 /// The only manifest version the ALEX profile accepts.
