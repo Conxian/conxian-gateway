@@ -14,9 +14,14 @@
 //! ```
 //!
 //! Signature verification is provider-specific (Lemon Squeezy signs the raw body
-//! with `X-Signature`; Paddle signs `{ts}:{body}` with `Paddle-Signature`), but
-//! both are HMAC-SHA256 hex. The key lifecycle and idempotency ledger are
-//! provider-neutral.
+//! with `X-Signature`; Paddle signs `{ts}:{body}` with `Paddle-Signature`; Paystack
+//! signs the raw body with HMAC-SHA512 in `x-paystack-signature`). The key
+//! lifecycle and idempotency ledger are provider-neutral.
+//!
+//! Events a provider sends but we do not act on (a renewal charge, a
+//! cancellation that still has paid time left) resolve to
+//! [`WebhookError::Ignored`] and answer 200. Answering 4xx would make the
+//! provider retry an event we deliberately do not handle.
 //!
 //! The durable store is injected behind [`KeyStore`] so orchestration is
 //! testable without a database; the gateway wires a Neon/Postgres store at
@@ -29,10 +34,11 @@ use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use hmac::{Hmac, KeyInit, Mac};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 use subtle::ConstantTimeEq;
 
 type HmacSha256 = Hmac<Sha256>;
+type HmacSha512 = Hmac<Sha512>;
 
 /// Paddle's documented default replay tolerance between `ts` and now.
 const PADDLE_TOLERANCE_SECONDS: u64 = 5;
@@ -42,6 +48,7 @@ const PADDLE_TOLERANCE_SECONDS: u64 = 5;
 pub enum Provider {
     LemonSqueezy,
     Paddle,
+    Paystack,
 }
 
 impl Provider {
@@ -49,6 +56,7 @@ impl Provider {
         match value.trim().to_ascii_lowercase().as_str() {
             "lemonsqueezy" | "lemon_squeezy" | "ls" => Some(Self::LemonSqueezy),
             "paddle" => Some(Self::Paddle),
+            "paystack" => Some(Self::Paystack),
             _ => None,
         }
     }
@@ -62,6 +70,9 @@ pub enum WebhookError {
     StaleTimestamp,
     /// Body is not a JSON object / lacks a usable event id.
     Malformed,
+    /// A valid event whose type we deliberately do not act on. The handler
+    /// answers 200 so the provider stops retrying it.
+    Ignored,
 }
 
 impl std::fmt::Display for WebhookError {
@@ -70,6 +81,7 @@ impl std::fmt::Display for WebhookError {
             Self::InvalidSignature => write!(f, "invalid webhook signature"),
             Self::StaleTimestamp => write!(f, "webhook timestamp outside replay window"),
             Self::Malformed => write!(f, "malformed webhook payload"),
+            Self::Ignored => write!(f, "webhook event ignored"),
         }
     }
 }
@@ -113,6 +125,21 @@ pub fn verify_signature(
         return Err(WebhookError::InvalidSignature);
     }
     match provider {
+        Provider::Paystack => {
+            let signature = headers
+                .get("x-paystack-signature")
+                .and_then(|v| v.to_str().ok())
+                .ok_or(WebhookError::InvalidSignature)?;
+            let expected = hmac_sha512_hex(secret, body);
+            let provided = signature.trim().as_bytes();
+            if expected.len() == provided.len()
+                && expected.as_slice().ct_eq(provided).unwrap_u8() == 1
+            {
+                Ok(())
+            } else {
+                Err(WebhookError::InvalidSignature)
+            }
+        }
         Provider::LemonSqueezy => {
             let signature = headers
                 .get("X-Signature")
@@ -158,6 +185,13 @@ pub fn verify_signature(
 fn hmac_hex(secret: &str, message: &[u8]) -> Vec<u8> {
     let mut mac =
         HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
+    mac.update(message);
+    hex::encode(mac.finalize().into_bytes()).into_bytes()
+}
+
+fn hmac_sha512_hex(secret: &str, message: &[u8]) -> Vec<u8> {
+    let mut mac =
+        HmacSha512::new_from_slice(secret.as_bytes()).expect("HMAC accepts any key length");
     mac.update(message);
     hex::encode(mac.finalize().into_bytes()).into_bytes()
 }
@@ -239,6 +273,50 @@ pub fn parse_event(
                 action,
             })
         }
+        Provider::Paystack => {
+            let event_type = value
+                .get("event")
+                .and_then(|v| v.as_str())
+                .ok_or(WebhookError::Malformed)?;
+            let action = match map_paystack_event(event_type) {
+                Some(action) => action,
+                // A renewal charge or a cancellation with paid time left must
+                // not touch the key: the tenant has already paid for it.
+                None => return Err(WebhookError::Ignored),
+            };
+            let tenant_id = value
+                .pointer("/data/metadata/tenant_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .ok_or(WebhookError::Malformed)?
+                .to_string();
+            let plan = value
+                .pointer("/data/plan/name")
+                .and_then(|v| v.as_str())
+                .or_else(|| value.pointer("/data/plan/plan_code").and_then(|v| v.as_str()))
+                .or_else(|| value.pointer("/data/metadata/plan").and_then(|v| v.as_str()))
+                .unwrap_or("managed")
+                .to_string();
+            // `data.id` is unique per object, not per event, so the event name
+            // is part of the idempotency key.
+            let data_id = value
+                .pointer("/data/id")
+                .map(|v| match v {
+                    serde_json::Value::Number(n) => n.to_string(),
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_default();
+            let event_id = fallback_event_id
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("ps:{event_type}:{data_id}"));
+            Ok(SubscriptionEvent {
+                event_id,
+                tenant_id,
+                plan,
+                action,
+            })
+        }
         Provider::Paddle => {
             let event_id = value
                 .get("event_id")
@@ -284,6 +362,20 @@ fn map_lemon_event(name: &str) -> Option<KeyAction> {
         | "subscription_paused"
         | "subscription_payment_failed"
         | "subscription_payment_refunded" => Some(KeyAction::Revoke),
+        _ => None,
+    }
+}
+
+/// Paystack event -> key action.
+///
+/// `None` means "known but not actionable" and is reported as
+/// [`WebhookError::Ignored`]: `charge.success` fires on every renewal and
+/// `subscription.not_renew` still has paid time left, so neither may rotate or
+/// revoke a key the tenant paid for.
+fn map_paystack_event(name: &str) -> Option<KeyAction> {
+    match name {
+        "subscription.create" => Some(KeyAction::Mint),
+        "subscription.disable" | "invoice.payment_failed" => Some(KeyAction::Revoke),
         _ => None,
     }
 }
@@ -425,6 +517,13 @@ pub async fn mor_webhook_handler(
     }
     let event = match parse_event(state.provider, &body, None) {
         Ok(event) => event,
+        // Acknowledged but not acted on, so the provider stops retrying it.
+        Err(WebhookError::Ignored) => {
+            return Ok((
+                StatusCode::OK,
+                axum::Json(serde_json::json!({"status": "ignored"})),
+            ))
+        }
         Err(err) => return Err((StatusCode::BAD_REQUEST, err.to_string())),
     };
     match apply_event(state.store.as_ref(), &event).await {
@@ -721,5 +820,113 @@ mod tests {
             ApplyOutcome::Revoked
         );
         assert!(store.active_key("t1").await.unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod paystack_tests {
+    use super::*;
+
+    fn sign(secret: &str, body: &[u8]) -> String {
+        String::from_utf8(hmac_sha512_hex(secret, body)).unwrap()
+    }
+
+    fn headers(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-paystack-signature", value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn paystack_signature_round_trips_and_rejects_tampering() {
+        let body = br#"{"event":"subscription.create"}"#;
+        let sig = sign("sk_test_secret", body);
+        assert_eq!(
+            verify_signature(Provider::Paystack, "sk_test_secret", &headers(&sig), body, 0),
+            Ok(())
+        );
+        assert_eq!(
+            verify_signature(Provider::Paystack, "sk_live_other", &headers(&sig), body, 0),
+            Err(WebhookError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_signature(
+                Provider::Paystack,
+                "sk_test_secret",
+                &headers(&sig),
+                br#"{"event":"subscription.disable"}"#,
+                0
+            ),
+            Err(WebhookError::InvalidSignature)
+        );
+        assert_eq!(
+            verify_signature(
+                Provider::Paystack,
+                "sk_test_secret",
+                &HeaderMap::new(),
+                body,
+                0
+            ),
+            Err(WebhookError::InvalidSignature)
+        );
+        // An empty secret must never authenticate: HMAC("") is computable.
+        assert_eq!(
+            verify_signature(Provider::Paystack, "", &headers(&sign("", body)), body, 0),
+            Err(WebhookError::InvalidSignature)
+        );
+    }
+
+    #[test]
+    fn paystack_subscription_create_mints() {
+        let body = br#"{"event":"subscription.create","data":{"id":30296,
+            "metadata":{"tenant_id":"t1"},"plan":{"name":"business","plan_code":"PLN_x"}}}"#;
+        let event = parse_event(Provider::Paystack, body, None).unwrap();
+        assert_eq!(event.action, KeyAction::Mint);
+        assert_eq!(event.tenant_id, "t1");
+        assert_eq!(event.plan, "business");
+        assert_eq!(event.event_id, "ps:subscription.create:30296");
+    }
+
+    #[test]
+    fn paystack_renewal_charge_is_ignored_not_rotated() {
+        // A renewal must not rotate the key: the tenant already paid for it.
+        let body = br#"{"event":"charge.success","data":{"id":409926,
+            "metadata":{"tenant_id":"t1"}}}"#;
+        assert_eq!(
+            parse_event(Provider::Paystack, body, None),
+            Err(WebhookError::Ignored)
+        );
+        let cancel = br#"{"event":"subscription.not_renew","data":{"id":30296,
+            "metadata":{"tenant_id":"t1"}}}"#;
+        assert_eq!(
+            parse_event(Provider::Paystack, cancel, None),
+            Err(WebhookError::Ignored)
+        );
+    }
+
+    #[test]
+    fn paystack_failure_and_disable_revoke() {
+        for event in ["subscription.disable", "invoice.payment_failed"] {
+            let body = format!(
+                r#"{{"event":"{event}","data":{{"id":1,"metadata":{{"tenant_id":"t1"}}}}}}"#
+            );
+            let parsed = parse_event(Provider::Paystack, body.as_bytes(), None).unwrap();
+            assert_eq!(parsed.action, KeyAction::Revoke, "{event}");
+        }
+    }
+
+    #[test]
+    fn paystack_without_tenant_metadata_fails_closed() {
+        let body = br#"{"event":"subscription.create","data":{"id":1}}"#;
+        assert_eq!(
+            parse_event(Provider::Paystack, body, None),
+            Err(WebhookError::Malformed)
+        );
+    }
+
+    #[test]
+    fn paystack_provider_parses_from_env_value() {
+        assert_eq!(Provider::parse("paystack"), Some(Provider::Paystack));
+        assert_eq!(Provider::parse(" Paystack "), Some(Provider::Paystack));
     }
 }
