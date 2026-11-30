@@ -1,0 +1,249 @@
+//! Per-tenant usage metering for the managed gateway.
+//!
+//! `conxian_engine::billing::compute_mrr` has always taken a `UsageMetrics`
+//! argument and nothing produced one, so a usage-priced plan could take money
+//! and never be able to bill for it (business #1591, #2147).
+//!
+//! This module is that producer. An authenticated managed request is counted
+//! against the tenant that made it, bucketed with the same period arithmetic
+//! the rate card uses, and readable per tenant.
+//!
+//! Two deliberate limits:
+//!
+//! * **Counts are not a bill.** No rate has been agreed for a managed request
+//!   (#2021 argues relay messages and HTTP calls are not the same unit), so the
+//!   report states counts and refuses to price them.
+//! * **Off by default.** Nothing is recorded unless `USAGE_METERING_ENABLED` is
+//!   set, so enabling metering is an operator decision with an audit trail, not
+//!   a side effect of deploying.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use conxian_engine::billing::BILLING_PERIOD_SECONDS;
+use serde::{Deserialize, Serialize};
+
+/// Metering period. Deliberately the rate card's period, so a count and a price
+/// can never disagree about where a period starts.
+pub const USAGE_PERIOD_SECONDS: u64 = BILLING_PERIOD_SECONDS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageKind {
+    /// One authenticated managed request.
+    ManagedRequest,
+    /// One settlement operation carried by the gateway.
+    SettlementOp,
+}
+
+/// Usage accumulated for one tenant in one period.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeriodUsage {
+    pub tenant_id: String,
+    pub period_start: u64,
+    pub period_end: u64,
+    pub managed_requests: u64,
+    pub settlement_ops: u64,
+}
+
+impl PeriodUsage {
+    fn empty(tenant_id: &str, period_start: u64) -> Self {
+        Self {
+            tenant_id: tenant_id.to_string(),
+            period_start,
+            period_end: period_start.saturating_add(USAGE_PERIOD_SECONDS),
+            managed_requests: 0,
+            settlement_ops: 0,
+        }
+    }
+
+    pub fn total_units(&self) -> u64 {
+        self.managed_requests.saturating_add(self.settlement_ops)
+    }
+}
+
+/// Half-open period `[start, end)` containing `now_epoch_secs`.
+pub fn period_bounds(now_epoch_secs: u64) -> (u64, u64) {
+    let start = now_epoch_secs - (now_epoch_secs % USAGE_PERIOD_SECONDS);
+    (start, start.saturating_add(USAGE_PERIOD_SECONDS))
+}
+
+pub trait UsageMeter: Send + Sync {
+    fn record(&self, tenant_id: &str, kind: UsageKind, now_epoch_secs: u64);
+    fn period(&self, tenant_id: &str, now_epoch_secs: u64) -> PeriodUsage;
+}
+
+#[derive(Default)]
+pub struct InMemoryUsageMeter {
+    buckets: Mutex<HashMap<(String, u64), PeriodUsage>>,
+}
+
+impl InMemoryUsageMeter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl UsageMeter for InMemoryUsageMeter {
+    fn record(&self, tenant_id: &str, kind: UsageKind, now_epoch_secs: u64) {
+        let (start, _) = period_bounds(now_epoch_secs);
+        let mut buckets = match self.buckets.lock() {
+            Ok(guard) => guard,
+            // A poisoned lock means another thread panicked mid-count. Counting
+            // is not worth a panic on the request path; drop the sample.
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let entry = buckets
+            .entry((tenant_id.to_string(), start))
+            .or_insert_with(|| PeriodUsage::empty(tenant_id, start));
+        match kind {
+            UsageKind::ManagedRequest => {
+                entry.managed_requests = entry.managed_requests.saturating_add(1)
+            }
+            UsageKind::SettlementOp => {
+                entry.settlement_ops = entry.settlement_ops.saturating_add(1)
+            }
+        }
+    }
+
+    fn period(&self, tenant_id: &str, now_epoch_secs: u64) -> PeriodUsage {
+        let (start, _) = period_bounds(now_epoch_secs);
+        let buckets = match self.buckets.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        buckets
+            .get(&(tenant_id.to_string(), start))
+            .cloned()
+            .unwrap_or_else(|| PeriodUsage::empty(tenant_id, start))
+    }
+}
+
+static GLOBAL_METER: OnceLock<Option<Arc<dyn UsageMeter>>> = OnceLock::new();
+
+/// Process-wide meter, `None` unless `USAGE_METERING_ENABLED` is set.
+pub fn global() -> Option<&'static Arc<dyn UsageMeter>> {
+    GLOBAL_METER
+        .get_or_init(|| {
+            match std::env::var("USAGE_METERING_ENABLED")
+                .ok()
+                .as_deref()
+                .map(str::trim)
+            {
+                Some("1") | Some("true") => {
+                    Some(Arc::new(InMemoryUsageMeter::new()) as Arc<dyn UsageMeter>)
+                }
+                _ => None,
+            }
+        })
+        .as_ref()
+}
+
+pub fn record(kind: UsageKind) {
+    if let Some(meter) = global() {
+        meter.record("operator", kind, now_epoch_secs());
+    }
+}
+
+pub fn record_for_tenant(tenant_id: &str, kind: UsageKind) {
+    if let Some(meter) = global() {
+        meter.record(tenant_id, kind, now_epoch_secs());
+    }
+}
+
+pub fn now_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
+}
+
+/// `GET /v1/billing/usage/{tenant_id}` — counts for the current period.
+///
+/// Operator-only: mounted on the private bearer routes, not the managed surface.
+/// It reports counts and refuses to price them, because no rate is agreed for a
+/// managed request (#2021) and a priced report would read as a bill.
+pub async fn get_usage(
+    axum::extract::Path(tenant_id): axum::extract::Path<String>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
+    let Some(meter) = global() else {
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({
+                "error": "usage_metering_disabled",
+                "detail": "set USAGE_METERING_ENABLED=1 to record per-tenant usage",
+            })),
+        ));
+    };
+    let usage = meter.period(&tenant_id, now_epoch_secs());
+    Ok(axum::Json(serde_json::json!({
+        "tenant_id": usage.tenant_id,
+        "period_start": usage.period_start,
+        "period_end": usage.period_end,
+        "managed_requests": usage.managed_requests,
+        "settlement_ops": usage.settlement_ops,
+        "total_units": usage.total_units(),
+        "rated": false,
+        "reason": "no agreed rate for a managed request (#2021); counts only",
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn period_bounds_are_aligned_and_half_open() {
+        let (start, end) = period_bounds(1_800_000_000);
+        assert_eq!(start % USAGE_PERIOD_SECONDS, 0);
+        assert_eq!(end - start, USAGE_PERIOD_SECONDS);
+        assert!(start <= 1_800_000_000 && 1_800_000_000 < end);
+        assert_eq!(period_bounds(start), (start, end));
+        assert_eq!(period_bounds(end - 1), (start, end));
+        assert_eq!(period_bounds(end).0, end);
+    }
+
+    #[test]
+    fn counts_accumulate_per_kind() {
+        let meter = InMemoryUsageMeter::new();
+        let now = 1_800_000_001;
+        meter.record("tenant-a", UsageKind::ManagedRequest, now);
+        meter.record("tenant-a", UsageKind::ManagedRequest, now);
+        meter.record("tenant-a", UsageKind::SettlementOp, now);
+
+        let usage = meter.period("tenant-a", now);
+        assert_eq!(usage.managed_requests, 2);
+        assert_eq!(usage.settlement_ops, 1);
+        assert_eq!(usage.total_units(), 3);
+        assert_eq!(usage.tenant_id, "tenant-a");
+        assert_eq!(usage.period_start, period_bounds(now).0);
+    }
+
+    #[test]
+    fn tenants_are_isolated() {
+        let meter = InMemoryUsageMeter::new();
+        let now = 1_800_000_001;
+        meter.record("tenant-a", UsageKind::ManagedRequest, now);
+        meter.record("tenant-b", UsageKind::SettlementOp, now);
+
+        assert_eq!(meter.period("tenant-a", now).managed_requests, 1);
+        assert_eq!(meter.period("tenant-a", now).settlement_ops, 0);
+        assert_eq!(meter.period("tenant-b", now).managed_requests, 0);
+        assert_eq!(meter.period("tenant-b", now).settlement_ops, 1);
+        assert_eq!(meter.period("tenant-c", now).total_units(), 0);
+    }
+
+    #[test]
+    fn a_new_period_starts_from_zero() {
+        let meter = InMemoryUsageMeter::new();
+        let now = 1_800_000_001;
+        meter.record("tenant-a", UsageKind::ManagedRequest, now);
+
+        let next_period = period_bounds(now).1;
+        let usage = meter.period("tenant-a", next_period);
+        assert_eq!(usage.total_units(), 0);
+        assert_eq!(usage.period_start, next_period);
+        // The previous period is retained rather than discarded.
+        assert_eq!(meter.period("tenant-a", now).managed_requests, 1);
+    }
+}
