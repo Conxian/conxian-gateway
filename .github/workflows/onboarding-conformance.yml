@@ -13,6 +13,7 @@ on:
       - 'internal/api/src/onboarding.rs'
       - 'internal/api/src/onboarding_store.rs'
       - 'internal/api/tests/onboarding_pg.rs'
+      - 'internal/api/tests/device_pg.rs'
       - 'migrations/**'
       - 'internal/api/Cargo.toml'
       - 'Cargo.toml'
@@ -80,6 +81,9 @@ jobs:
 
       - name: Run PostgreSQL-backed onboarding conformance
         run: cargo test --locked -p conxian_api --test onboarding_pg -- --ignored --test-threads=1
+
+      - name: Run PostgreSQL-backed device migration conformance
+        run: cargo test --locked -p conxian_api --test device_pg -- --ignored --test-threads=1
 
       - name: Run onboarding unit tests
         run: cargo test --locked -p conxian_api --lib onboarding
