@@ -225,6 +225,10 @@ pub fn configure_routes(
             "/billing/usage/{tenant_id}",
             get(crate::usage_meter::get_usage),
         )
+        .route(
+            "/billing/metered/{tenant_id}",
+            get(crate::metered_invoice::get_metered_amount),
+        )
         .route("/fiat/session", post(handlers::create_fiat_session))
         .route("/fiat/webhook", post(handlers::verify_fiat_webhook))
         .route("/a2p/otp", post(handlers::send_otp))
