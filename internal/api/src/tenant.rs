@@ -375,6 +375,7 @@ pub async fn managed_auth_middleware(
     if response.status().is_success() {
         if let Some(kind) = crate::usage_meter::operation_kind_for_path(&path) {
             crate::usage_meter::record_for_tenant(&tenant.tenant_id, kind);
+            crate::usage_meter::persist_operation(&tenant.tenant_id, kind).await;
         }
     }
     info!(

@@ -71,7 +71,11 @@ pub async fn init_managed_store() -> Result<(), String> {
         .connect(&database_url)
         .await
         .map_err(|e| format!("connect managed store: {e}"))?;
-    crate::mor_webhook_store::run_migrations(&pool).await
+    crate::mor_webhook_store::run_migrations(&pool).await?;
+    crate::metered_usage_store::set_global(Some(std::sync::Arc::new(
+        crate::metered_usage_store::MeteredUsageStore::new(pool),
+    )));
+    Ok(())
 }
 
 /// Builds the self-serve onboarding API state (Gateway #713) from the
