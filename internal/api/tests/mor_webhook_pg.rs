@@ -61,6 +61,8 @@ fn event(id: &str, tenant: &str, plan: &str, action: KeyAction) -> SubscriptionE
         tenant_id: tenant.to_string(),
         plan: plan.to_string(),
         action,
+        customer_code: None,
+        customer_email: None,
     }
 }
 
