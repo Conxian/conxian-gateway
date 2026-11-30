@@ -1,0 +1,110 @@
+name: Deploy Gateway (DigitalOcean)
+
+# The managed gateway runs as a systemd binary on the DigitalOcean droplet
+# `conxian-gateway-node` (`/usr/local/bin/conxian-gateway`, unit
+# `conxian-gateway.service`), behind the Cloudflare Tunnel that `conxian-proxy`
+# routes to. Measured 2026-11-30: the host has no Docker, no cargo and no git
+# checkout — the running binary was hand-copied on 2026-11-01 — and `deploy.yml`
+# triggers Render, which has no services. So nothing could redeploy the gateway,
+# which is why its Lightning invoice backend has stayed misconfigured.
+#
+# This builds on the runner (the 1 GB droplet cannot compile this crate) and
+# installs the binary over SSH, restarting the unit. It fails closed when the
+# credentials are absent, so it cannot report a deployment it did not perform.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Git ref to deploy (default: the triggering ref)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-do
+  cancel-in-progress: false
+
+env:
+  PUBLIC_BASE_URL: https://api.conxian-labs.com
+  REMOTE_BIN: /usr/local/bin/conxian-gateway
+  UNIT: conxian-gateway
+
+jobs:
+  deploy:
+    name: Build, install and smoke-check
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Require deploy credentials
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in HOST USER KEY; do
+            if [[ -z "${!v}" ]]; then echo "error: ${v} is not configured in the production environment" >&2; missing=1; fi
+          done
+          exit "${missing}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Build the release binary
+        run: cargo build --release --locked --bin gateway
+
+      - name: Install SSH key
+        env:
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${KEY}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Install and restart
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          scp -i ~/.ssh/id_deploy target/release/gateway "${USER}@${HOST}:/tmp/conxian-gateway.new"
+          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" bash -s -- "${SHA}" <<'REMOTE'
+          set -euo pipefail
+          install -m 0755 /tmp/conxian-gateway.new /usr/local/bin/conxian-gateway
+          rm -f /tmp/conxian-gateway.new
+          echo "$1" > /etc/conxian-gateway.deployed-sha
+          systemctl restart conxian-gateway
+          sleep 3
+          systemctl is-active conxian-gateway
+          curl -fsS -o /dev/null http://127.0.0.1:3000/api/v1/health
+          REMOTE
+
+      - name: Smoke-check the public surface
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${PUBLIC_BASE_URL}/api/v1/health" || true)
+            if [[ "${code}" == "200" ]]; then echo "healthy (attempt ${i})"; exit 0; fi
+            sleep 5
+          done
+          echo "error: ${PUBLIC_BASE_URL}/api/v1/health did not return 200 within 150s" >&2
+          exit 1
+
+      - name: Report the invoice backend state
+        run: |
+          set -euo pipefail
+          body=$(curl -s --max-time 20 -X POST "${PUBLIC_BASE_URL}/api/v1/billing/subscribe" \
+            -H 'Content-Type: application/json' -d '{"plan":"pro"}')
+          echo "subscribe -> ${body}"
+          if grep -qi 'unreachable\|not configured' <<<"${body}"; then
+            echo "::warning::subscriptions still fail closed: ${body}"
+          fi
