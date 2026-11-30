@@ -107,6 +107,11 @@ pub struct SubscriptionEvent {
     /// Commercial plan label (e.g. `indie`, `business`).
     pub plan: String,
     pub action: KeyAction,
+    /// Paystack customer code, when the provider exposes one. Used to map a
+    /// tenant back to the customer that pays the metered-usage invoice.
+    pub customer_code: Option<String>,
+    /// Paystack customer email, when the provider exposes one.
+    pub customer_email: Option<String>,
 }
 
 /// Verifies a webhook signature over the raw request body.
@@ -271,6 +276,8 @@ pub fn parse_event(
                 tenant_id,
                 plan,
                 action,
+                customer_code: None,
+                customer_email: None,
             })
         }
         Provider::Paystack => {
@@ -336,11 +343,23 @@ pub fn parse_event(
             let event_id = fallback_event_id
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("ps:{event_type}:{data_id}"));
+            let customer_code = value
+                .pointer("/data/customer/customer_code")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let customer_email = value
+                .pointer("/data/customer/email")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
             Ok(SubscriptionEvent {
                 event_id,
                 tenant_id,
                 plan,
                 action,
+                customer_code,
+                customer_email,
             })
         }
         Provider::Paddle => {
@@ -371,6 +390,8 @@ pub fn parse_event(
                 tenant_id,
                 plan,
                 action,
+                customer_code: None,
+                customer_email: None,
             })
         }
     }
@@ -553,7 +574,23 @@ pub async fn mor_webhook_handler(
         Err(err) => return Err((StatusCode::BAD_REQUEST, err.to_string())),
     };
     match apply_event(state.store.as_ref(), &event).await {
-        Ok(outcome) => Ok((StatusCode::OK, axum::Json(outcome_json(outcome)))),
+        Ok(outcome) => {
+            // Record the Paystack customer so the metered-usage invoice can be
+            // charged automatically. Best-effort: a mapping write failure must
+            // not reject an otherwise-valid subscription event.
+            if event.customer_code.is_some() || event.customer_email.is_some() {
+                if let Some(store) = crate::tenant_customer_store::global() {
+                    let _ = store
+                        .capture(
+                            &event.tenant_id,
+                            event.customer_code.as_deref(),
+                            event.customer_email.as_deref(),
+                        )
+                        .await;
+                }
+            }
+            Ok((StatusCode::OK, axum::Json(outcome_json(outcome))))
+        }
         Err(_) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             "webhook processing failed".to_string(),
@@ -802,6 +839,8 @@ mod tests {
             tenant_id: "t1".into(),
             plan: "indie".into(),
             action: KeyAction::Mint,
+            customer_code: None,
+            customer_email: None,
         };
         let ApplyOutcome::Minted { key } = apply_event(&store, &mint).await.unwrap() else {
             panic!("expected mint");
@@ -824,6 +863,8 @@ mod tests {
             tenant_id: "t1".into(),
             plan: "business".into(),
             action: KeyAction::Rotate,
+            customer_code: None,
+            customer_email: None,
         };
         let ApplyOutcome::Rotated { key: key2 } = apply_event(&store, &rotate).await.unwrap()
         else {
@@ -840,6 +881,8 @@ mod tests {
             tenant_id: "t1".into(),
             plan: "business".into(),
             action: KeyAction::Revoke,
+            customer_code: None,
+            customer_email: None,
         };
         assert_eq!(
             apply_event(&store, &revoke).await.unwrap(),
@@ -911,12 +954,15 @@ mod paystack_tests {
     #[test]
     fn paystack_subscription_create_mints() {
         let body = br#"{"event":"subscription.create","data":{"id":30296,
-            "metadata":{"tenant_id":"t1"},"plan":{"name":"business","plan_code":"PLN_x"}}}"#;
+            "metadata":{"tenant_id":"t1"},"plan":{"name":"business","plan_code":"PLN_x"},
+            "customer":{"customer_code":"CUS_abc","email":"tenant@example.com"}}}"#;
         let event = parse_event(Provider::Paystack, body, None).unwrap();
         assert_eq!(event.action, KeyAction::Mint);
         assert_eq!(event.tenant_id, "t1");
         assert_eq!(event.plan, "business");
         assert_eq!(event.event_id, "ps:subscription.create:30296");
+        assert_eq!(event.customer_code.as_deref(), Some("CUS_abc"));
+        assert_eq!(event.customer_email.as_deref(), Some("tenant@example.com"));
     }
 
     #[test]
