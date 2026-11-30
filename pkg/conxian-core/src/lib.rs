@@ -5,6 +5,7 @@ pub mod persistence;
 pub mod sdk_signing_adapter;
 pub mod settlement;
 pub mod trust_policy;
+pub mod venue;
 pub use alex_settlement::*;
 use async_trait::async_trait;
 pub use lightning::*;
