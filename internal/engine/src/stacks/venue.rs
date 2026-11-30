@@ -431,10 +431,9 @@ mod tests {
             error,
             VenuePrepareError::ManifestUnavailable(BITFLOW_VENUE_PROFILE.id)
         );
-        assert_eq!(
-            conxian_core::alex_settlement::ALEX_VENUE_MANIFEST_VERSION
-                == BITFLOW_VENUE_PROFILE.manifest_version,
-            false
+        assert_ne!(
+            conxian_core::alex_settlement::ALEX_VENUE_MANIFEST_VERSION,
+            BITFLOW_VENUE_PROFILE.manifest_version
         );
     }
 

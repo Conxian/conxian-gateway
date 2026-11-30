@@ -2745,26 +2745,6 @@ pub async fn extract_zk_kyc_commitment(
     }
 }
 
-#[cfg(test)]
-mod settlement_tests {
-    use super::finalize_job_card_settlement;
-    use conxian_core::ConxianError;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    #[test]
-    fn unavailable_verifier_never_commits_job_card() {
-        let commit_called = AtomicBool::new(false);
-
-        let result = finalize_job_card_settlement(Err(ConxianError::VerifierUnavailable), || {
-            commit_called.store(true, Ordering::SeqCst);
-            Ok(())
-        });
-
-        assert!(matches!(result, Err(ConxianError::VerifierUnavailable)));
-        assert!(!commit_called.load(Ordering::SeqCst));
-    }
-}
-
 /// Bitflow preparation is fail-closed exactly like ALEX: no manifest means the
 /// route answers 503, and an unverified quote answers 409. It cannot execute.
 pub async fn prepare_bitflow_swap(
@@ -2840,4 +2820,24 @@ pub async fn execute_bitflow_swap(
             "error": "Bitflow execution is disabled; use /api/v1/bitflow/prepare for the policy-gated unsigned boundary"
         })),
     ))
+}
+
+#[cfg(test)]
+mod settlement_tests {
+    use super::finalize_job_card_settlement;
+    use conxian_core::ConxianError;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn unavailable_verifier_never_commits_job_card() {
+        let commit_called = AtomicBool::new(false);
+
+        let result = finalize_job_card_settlement(Err(ConxianError::VerifierUnavailable), || {
+            commit_called.store(true, Ordering::SeqCst);
+            Ok(())
+        });
+
+        assert!(matches!(result, Err(ConxianError::VerifierUnavailable)));
+        assert!(!commit_called.load(Ordering::SeqCst));
+    }
 }
