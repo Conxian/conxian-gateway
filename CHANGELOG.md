@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Publish the Gateway's Core-consumer capability declaration (`internal/api/tests/fixtures/capability/consumer_declaration.json`, generated from Core's `consumer_declaration_template`) with a fail-closed validation test, and advance the `lib-conxian-core` pin to the merged `dev` commit carrying the versioned contract (`f1b6519`, Core #440).
+
 - Align CLI-generated templates with startup secret, API-port and persistent-state contracts; require explicit image selection, keep credentials out of Compose, bind locally by default and preserve existing files/symlinks with private Unix permissions (#466, Business #1411).
 
 ### Fixed
