@@ -19,7 +19,7 @@ license = "MIT"
 description = "Institutional-grade Bitcoin/Stacks Gateway"
 
 [workspace.dependencies]
-lib-conxian-core = { git = "https://github.com/Conxian/lib-conxian-core", rev = "cf7532fdcce2121f5ca416dc2c5fe598e3cabfe6" }
+lib-conxian-core = { git = "https://github.com/Conxian/lib-conxian-core", rev = "f1b651967b3b9dcd67cc50745207bc556bf6f3a0" }
 urlencoding = "2.1.3"
 blake2 = "0.11.0"
 minreq = { version = "3.0.0", features = ["https"] }

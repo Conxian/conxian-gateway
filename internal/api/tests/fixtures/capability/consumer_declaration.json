@@ -1,0 +1,298 @@
+{
+  "consumer": "Conxian/conxian-gateway",
+  "schema_version": 1,
+  "taxonomy_version": "1.0.0",
+  "trust_root": "bitcoin",
+  "universal_chain": true,
+  "native_conxian_token": false,
+  "chains": [
+    {
+      "chain": "bitcoin",
+      "family": "bitcoin_utxo",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "lightning",
+      "family": "bitcoin_utxo",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "spark",
+      "family": "statechain",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "mercury_layer",
+      "family": "statechain",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "second",
+      "family": "ark",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "arkade",
+      "family": "ark",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "stacks",
+      "family": "anchor",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "liquid",
+      "family": "federation",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "rootstock",
+      "family": "merge_mined",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "botanix",
+      "family": "federation",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "citrea",
+      "family": "rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "alpen",
+      "family": "rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "arch",
+      "family": "b_po_s",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "midl",
+      "family": "b_po_s",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "nomic",
+      "family": "b_po_s",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "side_protocol",
+      "family": "b_po_s",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "babylon",
+      "family": "b_po_s",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "bob",
+      "family": "alt_rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "mezo",
+      "family": "federation",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "alkanes",
+      "family": "rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "bevm",
+      "family": "alt_layer1",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "bitlayer",
+      "family": "federation",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "bsquared",
+      "family": "alt_rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "core",
+      "family": "b_po_s",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "corn",
+      "family": "alt_rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "flashnet",
+      "family": "hybrid",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "fractal",
+      "family": "merge_mined",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "goat",
+      "family": "alt_layer1",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "hemi",
+      "family": "alt_rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "internet_computer",
+      "family": "hybrid",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "merlin",
+      "family": "alt_rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "rgb",
+      "family": "csv",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "rollux",
+      "family": "alt_rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "starknet",
+      "family": "alt_rollup",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "ethereum",
+      "family": "evm",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "base",
+      "family": "evm",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "arbitrum",
+      "family": "evm",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "optimism",
+      "family": "evm",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "polygon",
+      "family": "evm",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "cosmos_hub",
+      "family": "cosmos_ibc",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "osmosis",
+      "family": "cosmos_ibc",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "celestia",
+      "family": "cosmos_ibc",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "solana",
+      "family": "solana_svm",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "eclipse",
+      "family": "solana_svm",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "aptos",
+      "family": "move",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "sui",
+      "family": "move",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "polkadot",
+      "family": "substrate",
+      "maturity": "known",
+      "evidence": []
+    },
+    {
+      "chain": "kusama",
+      "family": "substrate",
+      "maturity": "known",
+      "evidence": []
+    }
+  ]
+}

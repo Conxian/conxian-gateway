@@ -3602,7 +3602,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "lib-conxian-core"
 version = "0.3.3"
-source = "git+https://github.com/Conxian/lib-conxian-core?rev=cf7532fdcce2121f5ca416dc2c5fe598e3cabfe6#cf7532fdcce2121f5ca416dc2c5fe598e3cabfe6"
+source = "git+https://github.com/Conxian/lib-conxian-core?rev=f1b651967b3b9dcd67cc50745207bc556bf6f3a0#f1b651967b3b9dcd67cc50745207bc556bf6f3a0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
