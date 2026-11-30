@@ -130,7 +130,10 @@ pub(crate) async fn checkout_handler(
         return Err((StatusCode::BAD_REQUEST, "tenant_id is required".to_string()));
     }
     if !req.email.contains('@') {
-        return Err((StatusCode::BAD_REQUEST, "a valid email is required".to_string()));
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "a valid email is required".to_string(),
+        ));
     }
     let config = CheckoutConfig::from_env().ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
@@ -235,7 +238,10 @@ mod tests {
     #[test]
     fn mode_is_unconfigured_without_plan_or_amount() {
         assert_eq!(config(None, None).mode(), CheckoutMode::Unconfigured);
-        assert_eq!(config(Some("PLN_abc"), None).mode(), CheckoutMode::Subscription);
+        assert_eq!(
+            config(Some("PLN_abc"), None).mode(),
+            CheckoutMode::Subscription
+        );
         assert_eq!(config(None, Some(1)).mode(), CheckoutMode::OneOff);
     }
 
