@@ -1,4 +1,5 @@
 pub mod alex_settlement;
+pub mod bitflow_settlement;
 pub mod lightning;
 pub mod musig2;
 pub mod persistence;
