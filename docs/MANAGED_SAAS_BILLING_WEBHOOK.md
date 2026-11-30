@@ -38,7 +38,8 @@ logged; only `SHA-256(key)` is persisted.
 | Provider | Header | Signed string | Encoding |
 |----------|--------|---------------|----------|
 | Paddle (recommended) | `Paddle-Signature` | `{ts}:{raw_body}` | HMAC-SHA256 hex |
-| Lemon Squeezy (fallback) | `X-Signature` | raw body | HMAC-SHA256 hex |
+| Paystack | `x-paystack-signature` | raw body | HMAC-**SHA512** hex, key = the API secret key |
+| Lemon Squeezy (retired 2027-03-31) | `X-Signature` | raw body | HMAC-SHA256 hex |
 
 Paddle is the recommended provider (selected 2026-11-11) because its catalogue is
 API-first — products and prices are created over the API, so the store is
@@ -135,7 +136,7 @@ request (fail closed).
 | Variable | Purpose |
 |----------|---------|
 | `MERCHANT_CHECKOUT_URL` | MoR checkout URL (credit-card path) |
-| `MOR_PROVIDER` | `lemonsqueezy` or `paddle`; enables the webhook route |
+| `MOR_PROVIDER` | `paystack`, `paddle` or `lemonsqueezy`; enables the webhook route |
 | `MOR_WEBHOOK_SECRET` | MoR webhook signing secret (per destination) |
 | `MOR_WEBHOOK_DATABASE_URL` | Durable Neon/Postgres URL for the key store |
 | `MANAGED_API_KEYS` | JSON map of live managed keys (from Neon) |
@@ -149,3 +150,23 @@ request (fail closed).
 > production credential or live payment is involved. A real payer journey
 > (payment → entitlement → metering → support) remains a separate acceptance
 > gate under Business #1343 / #1591.
+
+## Paystack (selected 2026-11-30)
+
+Lemon Squeezy stops processing on **2027-03-31** and Stripe Managed Payments does
+not confirm South Africa, so the card rail moves to Paystack (`MOR_PROVIDER=paystack`).
+
+- **Signature**: `x-paystack-signature` = HMAC-SHA512 of the raw body, keyed with the
+  account **secret key** (`sk_live_…`). There is no separate webhook secret, so
+  `MOR_WEBHOOK_SECRET` must hold that same secret key. Rotating the key rotates the
+  signature key — rotate both together.
+- **Tenant**: `data.metadata.tenant_id`. Set it when initialising the transaction;
+  an event without it is rejected (400) rather than guessed.
+- **Events acted on**: `subscription.create` → mint. `subscription.disable` and
+  `invoice.payment_failed` → revoke.
+- **Events acknowledged but not acted on** (`{"status":"ignored"}`, HTTP 200):
+  `charge.success` fires on every renewal and `subscription.not_renew` still has
+  paid time left, so neither may rotate or revoke a key the tenant paid for.
+  Answering 4xx would make Paystack retry an event we deliberately skip.
+- **Idempotency**: `ps:{event}:{data.id}`, because `data.id` is unique per object
+  rather than per event.
