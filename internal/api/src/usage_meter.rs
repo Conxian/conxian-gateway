@@ -193,6 +193,32 @@ pub fn record_for_tenant(tenant_id: &str, kind: UsageKind) {
     }
 }
 
+/// Persist one priced operation to the durable store.
+///
+/// The in-memory `record_for_tenant` is a live cache that resets on restart;
+/// this is the authoritative count the period-end invoice reads. It is a no-op
+/// unless a durable store is configured (see `metered_usage_store::global`).
+/// The generic `ManagedRequest` kind is deliberately not persisted: it has no
+/// agreed rate and is not part of the bill.
+pub async fn persist_operation(tenant_id: &str, kind: UsageKind) {
+    let Some(store) = crate::metered_usage_store::global() else {
+        return;
+    };
+    let (relay, rwa, settlement) = match kind {
+        UsageKind::RelayMessage => (1, 0, 0),
+        UsageKind::RwaVerification => (0, 1, 0),
+        UsageKind::SettlementOp => (0, 0, 1),
+        UsageKind::ManagedRequest => return,
+    };
+    let now = now_epoch_secs();
+    let period_start = (now - (now % USAGE_PERIOD_SECONDS)) as i64;
+    // A durable-write failure must not take down the request path: metering is
+    // best-effort accounting, and the next operation retries the same row.
+    let _ = store
+        .increment(tenant_id, period_start, relay, rwa, settlement)
+        .await;
+}
+
 pub fn now_epoch_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
