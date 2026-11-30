@@ -170,3 +170,27 @@ not confirm South Africa, so the card rail moves to Paystack (`MOR_PROVIDER=pays
   Answering 4xx would make Paystack retry an event we deliberately skip.
 - **Idempotency**: `ps:{event}:{data.id}`, because `data.id` is unique per object
   rather than per event.
+
+### Starting a checkout
+
+`POST /api/v1/billing/paystack/checkout` with `{"tenant_id": "...", "email": "..."}` returns a
+Paystack hosted-checkout URL (`authorization_url`, `reference`, `mode`). The tenant is stamped into
+`metadata.tenant_id`, which is the only field the webhook trusts.
+
+Two rules, both deliberate:
+
+- **The price is never taken from the request.** It comes from `PAYSTACK_PLAN_CODE` (a subscription,
+  where Paystack prices the plan) or `PAYSTACK_AMOUNT_MINOR` (a one-off, in cents). A caller that
+  could name its own price could buy a business subscription for one rand.
+- **Nothing is enabled implicitly.** With neither configured the endpoint answers **503**, so an
+  unconfigured gateway cannot start a checkout it cannot price.
+
+`mode` tells the caller which path will grant the key:
+
+| Mode | Configured by | Granted by |
+|---|---|---|
+| `subscription` | `PAYSTACK_PLAN_CODE` | `subscription.create` |
+| `oneoff` | `PAYSTACK_AMOUNT_MINOR` + `metadata.grant=oneoff` | `charge.success` with **no** `data.plan` |
+
+A subscription renewal also fires `charge.success`, but it carries `data.plan`, so it is acknowledged
+and ignored — renewals must never supersede a key the tenant already paid for.

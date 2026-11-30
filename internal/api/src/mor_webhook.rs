@@ -280,6 +280,24 @@ pub fn parse_event(
                 .ok_or(WebhookError::Malformed)?;
             let action = match map_paystack_event(event_type) {
                 Some(action) => action,
+                // `charge.success` is a one-off purchase only when it carries no
+                // plan: a subscription renewal also fires it, and minting there
+                // would supersede a key the tenant already paid for.
+                None if event_type == "charge.success" => {
+                    let has_plan = value
+                        .pointer("/data/plan")
+                        .map(|v| !v.is_null())
+                        .unwrap_or(false);
+                    let one_off = value
+                        .pointer("/data/metadata/grant")
+                        .and_then(|v| v.as_str())
+                        == Some("oneoff");
+                    if !has_plan && one_off {
+                        KeyAction::Mint
+                    } else {
+                        return Err(WebhookError::Ignored);
+                    }
+                }
                 // A renewal charge or a cancellation with paid time left must
                 // not touch the key: the tenant has already paid for it.
                 None => return Err(WebhookError::Ignored),
@@ -927,6 +945,26 @@ mod paystack_tests {
             let parsed = parse_event(Provider::Paystack, body.as_bytes(), None).unwrap();
             assert_eq!(parsed.action, KeyAction::Revoke, "{event}");
         }
+    }
+
+    #[test]
+    fn paystack_one_off_charge_mints() {
+        let body = br#"{"event":"charge.success","data":{"id":777,
+            "metadata":{"tenant_id":"t1","grant":"oneoff"},"plan":null}}"#;
+        let event = parse_event(Provider::Paystack, body, None).unwrap();
+        assert_eq!(event.action, KeyAction::Mint);
+    }
+
+    #[test]
+    fn paystack_subscription_renewal_charge_is_ignored() {
+        // Same event type as a one-off, but a plan is attached: it is a renewal.
+        let body = br#"{"event":"charge.success","data":{"id":778,
+            "metadata":{"tenant_id":"t1","grant":"oneoff"},
+            "plan":{"plan_code":"PLN_x"}}}"#;
+        assert_eq!(
+            parse_event(Provider::Paystack, body, None),
+            Err(WebhookError::Ignored)
+        );
     }
 
     #[test]
