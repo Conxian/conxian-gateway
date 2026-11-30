@@ -1,457 +1,67 @@
-//! Typed, fail-closed ALEX settlement-intent policy boundary.
+//! ALEX venue profile over the venue-neutral settlement contract.
 //!
-//! This module deliberately stops before signing, broadcasting, custody, and
-//! reconciliation. It validates exact network-qualified identifiers and
-//! produces an unsigned intent plus a deterministic hash that can become the
-//! key for later persistence/reconciliation. The hash alone is not replay
-//! prevention because this slice has no persistence.
+//! [`crate::venue`] owns the types, validation and policy logic. This module
+//! supplies only the ALEX-specific values and the convenience wrappers the
+//! gateway has always called, so behaviour and call sites are unchanged.
+//!
+//! Adding a second venue means adding a profile like this one, not editing
+//! `venue.rs`.
 
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use thiserror::Error;
+use crate::venue::{VenueProfile, VENUE_EXPOSURE_SAFETY_CEILING_BPS};
 
-/// The only ALEX settlement networks accepted by this policy boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AlexNetwork {
-    Mainnet,
-    Testnet,
-}
+pub use crate::venue::{
+    VerifiedVenueManifest as VerifiedAlexVenueManifest,
+    VenueAdminState as AlexAdminState,
+    VenueAllowlistEntry as AlexVenueAllowlistEntry,
+    VenueAssetRef as AlexAssetRef,
+    VenueExposureSnapshot as AlexExposureSnapshot,
+    VenueHelperRef as AlexHelperRef,
+    VenueIntentStatus as AlexIntentStatus,
+    VenueManifest as AlexVenueManifest,
+    VenueManifestRejection as AlexManifestRejection,
+    VenueNetwork as AlexNetwork,
+    VenuePolicy as AlexSettlementPolicy,
+    VenuePolicyDecision as AlexPolicyDecision,
+    VenuePolicyRejection as AlexPolicyRejection,
+    VenuePoolRef as AlexPoolRef,
+    VenuePrincipal as AlexPrincipal,
+    VenueQuoteSnapshot as AlexQuoteSnapshot,
+    VenueSettlementRequest as AlexSettlementRequest,
+    VenueSnapshot as AlexVenueSnapshot,
+    VenueSourceClass as AlexSourceClass,
+    VenueSourceSnapshot as AlexSourceSnapshot,
+    VenueUnsignedSettlementIntent as AlexUnsignedSettlementIntent,
+};
 
-impl AlexNetwork {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Mainnet => "mainnet",
-            Self::Testnet => "testnet",
-        }
-    }
+/// The only manifest version the ALEX profile accepts.
+pub const ALEX_VENUE_MANIFEST_VERSION: &str = "alex-venue-manifest-v1";
 
-    const fn principal_prefix(self) -> &'static str {
-        match self {
-            Self::Mainnet => "SP",
-            Self::Testnet => "ST",
-        }
-    }
-}
+/// The issue's proposed 20% exposure limit is represented only as an upper
+/// safety bound. A concrete policy must still provide `max_exposure_bps`.
+pub const ALEX_EXPOSURE_SAFETY_CEILING_BPS: u32 = VENUE_EXPOSURE_SAFETY_CEILING_BPS;
 
-/// Classification of the source used to construct an ALEX quote or venue
-/// snapshot. Only observed data can produce an unsigned-preparation status;
-/// fixture and unverified data are explicitly shadow-only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AlexSourceClass {
-    Observed,
-    Fixture,
-    Unverified,
-}
-
-impl AlexSourceClass {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Observed => "observed",
-            Self::Fixture => "fixture",
-            Self::Unverified => "unverified",
-        }
-    }
-}
-
-/// Minimal source metadata. References, credentials, and PII are intentionally
-/// not carried by the intent contract.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexSourceSnapshot {
-    pub classification: AlexSourceClass,
-    pub observed_at_epoch_secs: u64,
-}
-
-/// A network-qualified exact Stacks principal.
-///
-/// The constructor validates the network prefix and principal shape, while
-/// policy evaluation also compares the value against an exact allowlist. A
-/// ticker such as `sBTC` or `STX` is never accepted as an asset reference.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexPrincipal {
-    pub network: AlexNetwork,
-    pub value: String,
-}
+/// Everything that distinguishes ALEX from another settlement venue.
+pub const ALEX_VENUE_PROFILE: VenueProfile = VenueProfile {
+    id: "alex",
+    manifest_version: ALEX_VENUE_MANIFEST_VERSION,
+    intent_version: "alex-unsigned-intent-v1",
+    intent_hash_domain: b"conxian:alex:unsigned-intent:v1\0",
+    intent_dedupe_prefix: "alex-intent-v1",
+    mainnet_principal_prefix: "SP",
+    testnet_principal_prefix: "ST",
+};
 
 impl AlexPrincipal {
     pub fn new(
         network: AlexNetwork,
         value: impl Into<String>,
     ) -> Result<Self, AlexPolicyRejection> {
-        let principal = Self {
-            network,
-            value: value.into(),
-        };
-        principal.validate()?;
-        Ok(principal)
+        Self::new_in(network, value, &ALEX_VENUE_PROFILE)
     }
 
     pub fn validate(&self) -> Result<(), AlexPolicyRejection> {
-        validate_principal(self.network, &self.value)
+        self.validate_in(&ALEX_VENUE_PROFILE)
     }
-
-    pub fn address(&self) -> &str {
-        self.value
-            .split_once('.')
-            .map(|(address, _)| address)
-            .unwrap_or(&self.value)
-    }
-
-    pub fn contract_name(&self) -> Option<&str> {
-        self.value.split_once('.').map(|(_, contract)| contract)
-    }
-}
-
-fn validate_principal(network: AlexNetwork, value: &str) -> Result<(), AlexPolicyRejection> {
-    if value.is_empty() || value.trim() != value {
-        return Err(AlexPolicyRejection::MalformedPrincipal);
-    }
-
-    let mut parts = value.split('.');
-    let address = parts.next().unwrap_or_default();
-    let contract = parts.next();
-    if parts.next().is_some() {
-        return Err(AlexPolicyRejection::MalformedPrincipal);
-    }
-
-    // Stacks c32 addresses vary in length when leading zeroes are present, but
-    // are materially longer than a ticker or short identifier. Exact
-    // allowlisting remains the authoritative deployment check.
-    if address.len() < 20
-        || address.len() > 42
-        || !address.starts_with(network.principal_prefix())
-        || !address
-            .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-    {
-        return Err(AlexPolicyRejection::MalformedPrincipal);
-    }
-
-    if let Some(contract) = contract {
-        if contract.is_empty()
-            || contract.len() > 128
-            || !contract
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            || !contract
-                .as_bytes()
-                .first()
-                .is_some_and(|byte| byte.is_ascii_alphabetic())
-        {
-            return Err(AlexPolicyRejection::MalformedPrincipal);
-        }
-    }
-
-    Ok(())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexAssetRef {
-    pub principal: AlexPrincipal,
-}
-
-impl AlexAssetRef {
-    pub fn new(principal: AlexPrincipal) -> Self {
-        Self { principal }
-    }
-
-    fn validate(&self) -> Result<(), AlexPolicyRejection> {
-        self.principal.validate()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexPoolRef {
-    pub principal: AlexPrincipal,
-}
-
-impl AlexPoolRef {
-    pub fn new(principal: AlexPrincipal) -> Self {
-        Self { principal }
-    }
-
-    fn validate(&self) -> Result<(), AlexPolicyRejection> {
-        self.principal.validate()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexHelperRef {
-    pub principal: AlexPrincipal,
-}
-
-impl AlexHelperRef {
-    pub fn new(principal: AlexPrincipal) -> Self {
-        Self { principal }
-    }
-
-    fn validate(&self) -> Result<(), AlexPolicyRejection> {
-        self.principal.validate()?;
-        if self.principal.contract_name().is_none() {
-            return Err(AlexPolicyRejection::MalformedPrincipal);
-        }
-        Ok(())
-    }
-}
-
-/// One exact asset pair/pool/helper tuple allowed by policy.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexVenueAllowlistEntry {
-    pub asset_in: AlexAssetRef,
-    pub asset_out: AlexAssetRef,
-    pub pool: AlexPoolRef,
-    pub helper: AlexHelperRef,
-}
-
-impl AlexVenueAllowlistEntry {
-    fn validate(&self, network: AlexNetwork) -> Result<(), AlexPolicyRejection> {
-        self.asset_in.validate()?;
-        self.asset_out.validate()?;
-        self.pool.validate()?;
-        self.helper.validate()?;
-
-        for principal_network in [
-            self.asset_in.principal.network,
-            self.asset_out.principal.network,
-            self.pool.principal.network,
-            self.helper.principal.network,
-        ] {
-            if principal_network != network {
-                return Err(AlexPolicyRejection::NetworkMismatch);
-            }
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AlexAdminState {
-    KnownActive,
-    Paused,
-    Unknown,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexVenueSnapshot {
-    pub network: AlexNetwork,
-    pub asset_in: AlexAssetRef,
-    pub asset_out: AlexAssetRef,
-    pub pool: AlexPoolRef,
-    pub helper: AlexHelperRef,
-    pub config_revision: String,
-    pub helper_code_hash: String,
-    pub admin_state: AlexAdminState,
-    pub source: AlexSourceSnapshot,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexQuoteSnapshot {
-    pub amount_in: u128,
-    pub amount_out: u128,
-    pub quoted_at_epoch_secs: u64,
-    pub expires_at_epoch_secs: u64,
-    pub price_impact_bps: u32,
-    pub source: AlexSourceSnapshot,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexExposureSnapshot {
-    pub before: u128,
-    pub after: u128,
-    pub cap: u128,
-    pub source: AlexSourceSnapshot,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AlexSettlementRequest {
-    pub network: AlexNetwork,
-    pub asset_in: AlexAssetRef,
-    pub asset_out: AlexAssetRef,
-    pub pool: AlexPoolRef,
-    pub helper: AlexHelperRef,
-    pub amount_in: u128,
-    /// Optional at the conversion boundary so missing and zero values can be
-    /// rejected distinctly instead of receiving a default.
-    pub min_dy: Option<u128>,
-    pub quote: AlexQuoteSnapshot,
-    pub venue: AlexVenueSnapshot,
-    pub policy_revision: String,
-    pub requested_at_epoch_secs: u64,
-    pub exposure: AlexExposureSnapshot,
-}
-
-/// The issue's proposed 20% exposure limit is represented only as an upper
-/// safety bound. A concrete policy must still provide `max_exposure_bps`.
-pub const ALEX_EXPOSURE_SAFETY_CEILING_BPS: u32 = 2_000;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexSettlementPolicy {
-    pub policy_id: String,
-    pub policy_revision: String,
-    pub supported_network: AlexNetwork,
-    pub allowed_venues: Vec<AlexVenueAllowlistEntry>,
-    pub expected_config_revision: String,
-    pub expected_helper_code_hash: String,
-    pub max_quote_age_secs: u64,
-    pub max_exposure_age_secs: u64,
-    pub max_config_age_secs: u64,
-    pub max_price_impact_bps: u32,
-    pub max_exposure_bps: u32,
-    #[serde(default = "default_exposure_safety_ceiling_bps")]
-    pub exposure_safety_ceiling_bps: u32,
-}
-
-const fn default_exposure_safety_ceiling_bps() -> u32 {
-    ALEX_EXPOSURE_SAFETY_CEILING_BPS
-}
-
-pub const ALEX_VENUE_MANIFEST_VERSION: &str = "alex-venue-manifest-v1";
-
-/// Operator-supplied, exact venue snapshot and policy. The gateway ships no
-/// candidate manifest and never infers principals from tickers or network
-/// defaults.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AlexVenueManifest {
-    pub manifest_version: String,
-    pub manifest_id: String,
-    pub manifest_revision: String,
-    pub valid_from_epoch_secs: u64,
-    pub expires_at_epoch_secs: u64,
-    pub venue: AlexVenueSnapshot,
-    pub policy: AlexSettlementPolicy,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedAlexVenueManifest {
-    manifest: AlexVenueManifest,
-}
-
-impl VerifiedAlexVenueManifest {
-    pub fn manifest(&self) -> &AlexVenueManifest {
-        &self.manifest
-    }
-
-    pub fn verify_at(&self, now_epoch_secs: u64) -> Result<(), AlexManifestRejection> {
-        self.manifest.verify_at(now_epoch_secs).map(|_| ())
-    }
-}
-
-impl AlexVenueManifest {
-    pub fn verify_at(
-        &self,
-        now_epoch_secs: u64,
-    ) -> Result<VerifiedAlexVenueManifest, AlexManifestRejection> {
-        if self.manifest_version != ALEX_VENUE_MANIFEST_VERSION {
-            return Err(AlexManifestRejection::UnsupportedVersion);
-        }
-        if self.manifest_id.trim().is_empty() || self.manifest_revision.trim().is_empty() {
-            return Err(AlexManifestRejection::BlankIdentity);
-        }
-        if self.valid_from_epoch_secs >= self.expires_at_epoch_secs {
-            return Err(AlexManifestRejection::InvalidValidityWindow);
-        }
-        if self.venue.source.observed_at_epoch_secs < self.valid_from_epoch_secs
-            || self.venue.source.observed_at_epoch_secs >= self.expires_at_epoch_secs
-        {
-            return Err(AlexManifestRejection::VenueEvidenceOutsideValidityWindow);
-        }
-        if self.valid_from_epoch_secs > now_epoch_secs
-            || self.venue.source.observed_at_epoch_secs > now_epoch_secs
-        {
-            return Err(AlexManifestRejection::FromFuture);
-        }
-        if self.expires_at_epoch_secs <= now_epoch_secs {
-            return Err(AlexManifestRejection::Expired);
-        }
-        if self.venue.source.classification != AlexSourceClass::Observed {
-            return Err(AlexManifestRejection::VenueNotObserved);
-        }
-        if self.policy.policy_revision != self.manifest_revision {
-            return Err(AlexManifestRejection::PolicyRevisionMismatch);
-        }
-        self.policy
-            .validate()
-            .map_err(AlexManifestRejection::InvalidPolicy)?;
-        let venue_age = now_epoch_secs
-            .checked_sub(self.venue.source.observed_at_epoch_secs)
-            .ok_or(AlexManifestRejection::FromFuture)?;
-        if venue_age > self.policy.max_config_age_secs {
-            return Err(AlexManifestRejection::VenueEvidenceStale);
-        }
-        if self.policy.supported_network != self.venue.network {
-            return Err(AlexManifestRejection::NetworkMismatch);
-        }
-
-        let exact_venue = AlexVenueAllowlistEntry {
-            asset_in: self.venue.asset_in.clone(),
-            asset_out: self.venue.asset_out.clone(),
-            pool: self.venue.pool.clone(),
-            helper: self.venue.helper.clone(),
-        };
-        exact_venue
-            .validate(self.venue.network)
-            .map_err(|_| AlexManifestRejection::NetworkMismatch)?;
-
-        if self.policy.expected_config_revision != self.venue.config_revision {
-            return Err(AlexManifestRejection::ConfigRevisionMismatch);
-        }
-        if self.policy.expected_helper_code_hash != self.venue.helper_code_hash {
-            return Err(AlexManifestRejection::HelperCodeHashMismatch);
-        }
-        if !self.policy.allowed_venues.contains(&exact_venue) {
-            return Err(AlexManifestRejection::VenueNotAllowed);
-        }
-
-        Ok(VerifiedAlexVenueManifest {
-            manifest: self.clone(),
-        })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AlexManifestRejection {
-    #[error("unsupported manifest version")]
-    UnsupportedVersion,
-    #[error("manifest identity or revision is blank")]
-    BlankIdentity,
-    #[error("manifest validity window is invalid")]
-    InvalidValidityWindow,
-    #[error("venue evidence falls outside the manifest validity window")]
-    VenueEvidenceOutsideValidityWindow,
-    #[error("manifest or venue evidence is from the future")]
-    FromFuture,
-    #[error("manifest is expired")]
-    Expired,
-    #[error("venue evidence is stale")]
-    VenueEvidenceStale,
-    #[error("venue evidence is not observed")]
-    VenueNotObserved,
-    #[error("manifest and policy revisions do not match")]
-    PolicyRevisionMismatch,
-    #[error("manifest policy is invalid: {0}")]
-    InvalidPolicy(AlexPolicyRejection),
-    #[error("manifest venue network does not match policy")]
-    NetworkMismatch,
-    #[error("manifest venue configuration revision does not match policy")]
-    ConfigRevisionMismatch,
-    #[error("manifest helper code hash does not match policy")]
-    HelperCodeHashMismatch,
-    #[error("manifest policy does not allow the exact venue tuple")]
-    VenueNotAllowed,
 }
 
 impl AlexSettlementPolicy {
@@ -460,443 +70,33 @@ impl AlexSettlementPolicy {
         request: &AlexSettlementRequest,
         now_epoch_secs: u64,
     ) -> Result<AlexUnsignedSettlementIntent, AlexPolicyRejection> {
-        self.validate()?;
-
-        if request.network != self.supported_network {
-            return Err(AlexPolicyRejection::UnsupportedNetwork);
-        }
-        if request.policy_revision != self.policy_revision {
-            return Err(AlexPolicyRejection::StalePolicyRevision);
-        }
-
-        validate_request_principals(request)?;
-        if request.venue.asset_in != request.asset_in
-            || request.venue.asset_out != request.asset_out
-            || request.venue.pool != request.pool
-            || request.venue.helper != request.helper
-        {
-            return Err(AlexPolicyRejection::VenueSnapshotMismatch);
-        }
-        self.validate_allowlist(request)?;
-
-        if request.amount_in == 0 {
-            return Err(AlexPolicyRejection::InvalidAmount);
-        }
-
-        let min_dy = request
-            .min_dy
-            .ok_or(AlexPolicyRejection::MissingMinimumOutput)?;
-        if min_dy == 0 {
-            return Err(AlexPolicyRejection::ZeroMinimumOutput);
-        }
-
-        if request.quote.amount_in != request.amount_in {
-            return Err(AlexPolicyRejection::QuoteAmountMismatch);
-        }
-        if request.requested_at_epoch_secs > now_epoch_secs {
-            return Err(AlexPolicyRejection::RequestFromFuture);
-        }
-        if request.quote.source.observed_at_epoch_secs > request.quote.quoted_at_epoch_secs
-            || request.quote.quoted_at_epoch_secs > request.requested_at_epoch_secs
-            || request.requested_at_epoch_secs > request.quote.expires_at_epoch_secs
-        {
-            return Err(AlexPolicyRejection::InvalidQuoteTimestampOrder);
-        }
-        if request.exposure.source.observed_at_epoch_secs > request.requested_at_epoch_secs {
-            return Err(AlexPolicyRejection::InvalidExposureTimestampOrder);
-        }
-        if request.venue.source.observed_at_epoch_secs > request.requested_at_epoch_secs {
-            return Err(AlexPolicyRejection::InvalidVenueTimestampOrder);
-        }
-        if request.quote.expires_at_epoch_secs <= now_epoch_secs {
-            return Err(AlexPolicyRejection::QuoteExpired);
-        }
-        let quote_age = request
-            .requested_at_epoch_secs
-            .checked_sub(request.quote.source.observed_at_epoch_secs)
-            .ok_or(AlexPolicyRejection::InvalidQuoteTimestampOrder)?;
-        if quote_age > self.max_quote_age_secs {
-            return Err(AlexPolicyRejection::QuoteStale);
-        }
-        let exposure_age = request
-            .requested_at_epoch_secs
-            .checked_sub(request.exposure.source.observed_at_epoch_secs)
-            .ok_or(AlexPolicyRejection::InvalidExposureTimestampOrder)?;
-        if exposure_age > self.max_exposure_age_secs {
-            return Err(AlexPolicyRejection::ExposureStale);
-        }
-        let venue_age = request
-            .requested_at_epoch_secs
-            .checked_sub(request.venue.source.observed_at_epoch_secs)
-            .ok_or(AlexPolicyRejection::InvalidVenueTimestampOrder)?;
-        if venue_age > self.max_config_age_secs {
-            return Err(AlexPolicyRejection::VenueEvidenceStale);
-        }
-        if min_dy > request.quote.amount_out {
-            return Err(AlexPolicyRejection::MinimumOutputExceedsQuote);
-        }
-
-        if request.venue.config_revision != self.expected_config_revision {
-            return Err(AlexPolicyRejection::StaleConfigRevision);
-        }
-        if request.venue.helper_code_hash != self.expected_helper_code_hash {
-            return Err(AlexPolicyRejection::WrongCodeHash);
-        }
-
-        match request.venue.admin_state {
-            AlexAdminState::KnownActive => {}
-            AlexAdminState::Paused => return Err(AlexPolicyRejection::Paused),
-            AlexAdminState::Unknown => return Err(AlexPolicyRejection::UnknownAdminState),
-        }
-
-        if request.quote.price_impact_bps > self.max_price_impact_bps {
-            return Err(AlexPolicyRejection::PriceImpactExceeded);
-        }
-
-        if request.exposure.cap == 0 {
-            return Err(AlexPolicyRejection::InvalidExposureCap);
-        }
-        let exposure_after_bps = request
-            .exposure
-            .after
-            .checked_mul(10_000)
-            .ok_or(AlexPolicyRejection::InvalidExposureCap)?;
-        let allowed_exposure = request
-            .exposure
-            .cap
-            .checked_mul(self.max_exposure_bps as u128)
-            .ok_or(AlexPolicyRejection::InvalidExposureCap)?;
-        if exposure_after_bps > allowed_exposure {
-            return Err(AlexPolicyRejection::ExposureCapExceeded);
-        }
-
-        let decision = if request.quote.source.classification == AlexSourceClass::Observed
-            && request.exposure.source.classification == AlexSourceClass::Observed
-            && request.venue.source.classification == AlexSourceClass::Observed
-        {
-            AlexPolicyDecision::AllowUnsigned
-        } else {
-            AlexPolicyDecision::AllowShadow
-        };
-        let status = match decision {
-            AlexPolicyDecision::AllowUnsigned => AlexIntentStatus::UnsignedPrepared,
-            AlexPolicyDecision::AllowShadow => AlexIntentStatus::ShadowOnly,
-            AlexPolicyDecision::Reject(_) => {
-                unreachable!("rejected decisions do not build intents")
-            }
-        };
-
-        let mut intent = AlexUnsignedSettlementIntent {
-            intent_version: "alex-unsigned-intent-v1".to_string(),
-            policy_id: self.policy_id.clone(),
-            policy_revision: self.policy_revision.clone(),
-            network: request.network,
-            asset_in: request.asset_in.clone(),
-            asset_out: request.asset_out.clone(),
-            pool: request.pool.clone(),
-            helper: request.helper.clone(),
-            amount_in: request.amount_in,
-            min_dy,
-            quote: request.quote.clone(),
-            venue: request.venue.clone(),
-            requested_at_epoch_secs: request.requested_at_epoch_secs,
-            expires_at_epoch_secs: request.quote.expires_at_epoch_secs,
-            exposure: request.exposure.clone(),
-            decision,
-            status,
-            intent_hash: String::new(),
-        };
-        intent.intent_hash = intent.compute_intent_hash();
-        Ok(intent)
+        self.evaluate_in(request, now_epoch_secs, &ALEX_VENUE_PROFILE)
     }
+}
 
-    fn validate(&self) -> Result<(), AlexPolicyRejection> {
-        if self.policy_id.trim().is_empty()
-            || self.policy_revision.trim().is_empty()
-            || self.expected_config_revision.trim().is_empty()
-            || self.expected_helper_code_hash.trim().is_empty()
-            || self.allowed_venues.is_empty()
-            || self.max_quote_age_secs == 0
-            || self.max_exposure_age_secs == 0
-            || self.max_config_age_secs == 0
-            || self.max_price_impact_bps > 10_000
-            || self.exposure_safety_ceiling_bps != ALEX_EXPOSURE_SAFETY_CEILING_BPS
-            || self.max_exposure_bps > self.exposure_safety_ceiling_bps
-        {
-            return Err(AlexPolicyRejection::InvalidPolicyConfig);
-        }
-
-        for venue in &self.allowed_venues {
-            venue.validate(self.supported_network)?;
-        }
-        Ok(())
-    }
-
-    fn validate_allowlist(
+impl AlexVenueManifest {
+    pub fn verify_at(
         &self,
-        request: &AlexSettlementRequest,
-    ) -> Result<(), AlexPolicyRejection> {
-        let asset_pair_matches = self.allowed_venues.iter().any(|venue| {
-            venue.asset_in == request.asset_in && venue.asset_out == request.asset_out
-        });
-        if !asset_pair_matches {
-            return Err(AlexPolicyRejection::AssetNotAllowlisted);
-        }
-
-        let pool_matches = self.allowed_venues.iter().any(|venue| {
-            venue.asset_in == request.asset_in
-                && venue.asset_out == request.asset_out
-                && venue.pool == request.pool
-        });
-        if !pool_matches {
-            return Err(AlexPolicyRejection::PoolNotAllowlisted);
-        }
-
-        let exact_match = self.allowed_venues.iter().any(|venue| {
-            venue.asset_in == request.asset_in
-                && venue.asset_out == request.asset_out
-                && venue.pool == request.pool
-                && venue.helper == request.helper
-        });
-        if !exact_match {
-            return Err(AlexPolicyRejection::HelperNotAllowlisted);
-        }
-
-        Ok(())
+        now_epoch_secs: u64,
+    ) -> Result<VerifiedAlexVenueManifest, AlexManifestRejection> {
+        self.verify_at_in(now_epoch_secs, &ALEX_VENUE_PROFILE)
     }
 }
 
-fn validate_request_principals(request: &AlexSettlementRequest) -> Result<(), AlexPolicyRejection> {
-    if request.asset_in.principal.network != request.network
-        || request.asset_out.principal.network != request.network
-        || request.pool.principal.network != request.network
-        || request.helper.principal.network != request.network
-        || request.venue.network != request.network
-    {
-        return Err(AlexPolicyRejection::NetworkMismatch);
+impl VerifiedAlexVenueManifest {
+    pub fn verify_at(&self, now_epoch_secs: u64) -> Result<(), AlexManifestRejection> {
+        self.verify_at_in(now_epoch_secs, &ALEX_VENUE_PROFILE)
     }
-
-    request.asset_in.validate()?;
-    request.asset_out.validate()?;
-    request.pool.validate()?;
-    request.helper.validate()?;
-    request.venue.asset_in.validate()?;
-    request.venue.asset_out.validate()?;
-    request.venue.pool.validate()?;
-    request.venue.helper.validate()?;
-    Ok(())
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AlexPolicyDecision {
-    AllowUnsigned,
-    AllowShadow,
-    Reject(AlexPolicyRejection),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AlexIntentStatus {
-    Rejected,
-    ShadowOnly,
-    UnsignedPrepared,
-    Signed,
-    Broadcast,
-    Settled,
-    Completed,
-}
-
-impl AlexIntentStatus {
-    pub const fn is_settled_or_completed(self) -> bool {
-        matches!(self, Self::Settled | Self::Completed)
-    }
-}
-
-/// Unsigned ALEX intent produced after policy checks. This type does not
-/// contain a signature, broadcast response, receipt, or reconciliation result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AlexUnsignedSettlementIntent {
-    pub intent_version: String,
-    pub policy_id: String,
-    pub policy_revision: String,
-    pub network: AlexNetwork,
-    pub asset_in: AlexAssetRef,
-    pub asset_out: AlexAssetRef,
-    pub pool: AlexPoolRef,
-    pub helper: AlexHelperRef,
-    pub amount_in: u128,
-    pub min_dy: u128,
-    pub quote: AlexQuoteSnapshot,
-    pub venue: AlexVenueSnapshot,
-    pub requested_at_epoch_secs: u64,
-    pub expires_at_epoch_secs: u64,
-    pub exposure: AlexExposureSnapshot,
-    pub decision: AlexPolicyDecision,
-    pub status: AlexIntentStatus,
-    /// SHA-256 over the versioned canonical fields below. This is a dedupe key
-    /// for future persistence/reconciliation, not replay prevention by itself.
-    pub intent_hash: String,
 }
 
 impl AlexUnsignedSettlementIntent {
     pub fn compute_intent_hash(&self) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(b"conxian:alex:unsigned-intent:v1\0");
-        hasher.update(self.canonical_fields());
-        hex::encode(hasher.finalize())
+        self.compute_intent_hash_in(&ALEX_VENUE_PROFILE)
     }
 
     pub fn dedupe_key(&self) -> String {
-        format!("alex-intent-v1:{}", self.intent_hash)
+        self.dedupe_key_in(&ALEX_VENUE_PROFILE)
     }
-
-    fn canonical_fields(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        put_str(&mut bytes, &self.intent_version);
-        put_str(&mut bytes, &self.policy_id);
-        put_str(&mut bytes, &self.policy_revision);
-        put_str(&mut bytes, self.network.as_str());
-        put_principal(&mut bytes, &self.asset_in.principal);
-        put_principal(&mut bytes, &self.asset_out.principal);
-        put_principal(&mut bytes, &self.pool.principal);
-        put_principal(&mut bytes, &self.helper.principal);
-        put_u128(&mut bytes, self.amount_in);
-        put_u128(&mut bytes, self.min_dy);
-        put_u128(&mut bytes, self.quote.amount_in);
-        put_u128(&mut bytes, self.quote.amount_out);
-        put_u64(&mut bytes, self.quote.quoted_at_epoch_secs);
-        put_u64(&mut bytes, self.quote.expires_at_epoch_secs);
-        put_u32(&mut bytes, self.quote.price_impact_bps);
-        put_source(&mut bytes, &self.quote.source);
-        put_str(&mut bytes, self.venue.network.as_str());
-        put_principal(&mut bytes, &self.venue.asset_in.principal);
-        put_principal(&mut bytes, &self.venue.asset_out.principal);
-        put_principal(&mut bytes, &self.venue.pool.principal);
-        put_principal(&mut bytes, &self.venue.helper.principal);
-        put_str(&mut bytes, &self.venue.config_revision);
-        put_str(&mut bytes, &self.venue.helper_code_hash);
-        put_u8(
-            &mut bytes,
-            match self.venue.admin_state {
-                AlexAdminState::KnownActive => 0,
-                AlexAdminState::Paused => 1,
-                AlexAdminState::Unknown => 2,
-            },
-        );
-        put_source(&mut bytes, &self.venue.source);
-        put_u64(&mut bytes, self.requested_at_epoch_secs);
-        put_u64(&mut bytes, self.expires_at_epoch_secs);
-        put_u128(&mut bytes, self.exposure.before);
-        put_u128(&mut bytes, self.exposure.after);
-        put_u128(&mut bytes, self.exposure.cap);
-        put_source(&mut bytes, &self.exposure.source);
-        put_u8(
-            &mut bytes,
-            match self.decision {
-                AlexPolicyDecision::AllowUnsigned => 0,
-                AlexPolicyDecision::AllowShadow => 1,
-                AlexPolicyDecision::Reject(_) => 2,
-            },
-        );
-        bytes
-    }
-}
-
-fn put_principal(bytes: &mut Vec<u8>, principal: &AlexPrincipal) {
-    put_str(bytes, principal.network.as_str());
-    put_str(bytes, &principal.value);
-}
-
-fn put_source(bytes: &mut Vec<u8>, source: &AlexSourceSnapshot) {
-    put_str(bytes, source.classification.as_str());
-    put_u64(bytes, source.observed_at_epoch_secs);
-}
-
-fn put_str(bytes: &mut Vec<u8>, value: &str) {
-    put_u64(bytes, value.len() as u64);
-    bytes.extend_from_slice(value.as_bytes());
-}
-
-fn put_u8(bytes: &mut Vec<u8>, value: u8) {
-    bytes.push(value);
-}
-
-fn put_u32(bytes: &mut Vec<u8>, value: u32) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-
-fn put_u64(bytes: &mut Vec<u8>, value: u64) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-
-fn put_u128(bytes: &mut Vec<u8>, value: u128) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Error, Serialize, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum AlexPolicyRejection {
-    #[error("ALEX policy rejected: unsupported network")]
-    UnsupportedNetwork,
-    #[error("ALEX policy rejected: network-qualified identifier mismatch")]
-    NetworkMismatch,
-    #[error("ALEX policy rejected: malformed exact principal")]
-    MalformedPrincipal,
-    #[error("ALEX policy rejected: asset pair is not allowlisted")]
-    AssetNotAllowlisted,
-    #[error("ALEX policy rejected: pool is not allowlisted")]
-    PoolNotAllowlisted,
-    #[error("ALEX policy rejected: helper is not allowlisted")]
-    HelperNotAllowlisted,
-    #[error("ALEX policy rejected: venue snapshot does not match request identifiers")]
-    VenueSnapshotMismatch,
-    #[error("ALEX policy rejected: amount-in must be nonzero")]
-    InvalidAmount,
-    #[error("ALEX policy rejected: min-dy is required")]
-    MissingMinimumOutput,
-    #[error("ALEX policy rejected: min-dy must be nonzero")]
-    ZeroMinimumOutput,
-    #[error("ALEX policy rejected: quote amount does not match amount-in")]
-    QuoteAmountMismatch,
-    #[error("ALEX policy rejected: quote timestamp is from the future")]
-    QuoteFromFuture,
-    #[error("ALEX policy rejected: request timestamp is from the future")]
-    RequestFromFuture,
-    #[error("ALEX policy rejected: quote evidence timestamps are out of order")]
-    InvalidQuoteTimestampOrder,
-    #[error("ALEX policy rejected: exposure evidence timestamps are out of order")]
-    InvalidExposureTimestampOrder,
-    #[error("ALEX policy rejected: venue evidence timestamps are out of order")]
-    InvalidVenueTimestampOrder,
-    #[error("ALEX policy rejected: quote is expired")]
-    QuoteExpired,
-    #[error("ALEX policy rejected: quote is stale")]
-    QuoteStale,
-    #[error("ALEX policy rejected: exposure evidence is stale")]
-    ExposureStale,
-    #[error("ALEX policy rejected: venue evidence is stale")]
-    VenueEvidenceStale,
-    #[error("ALEX policy rejected: min-dy exceeds quoted output")]
-    MinimumOutputExceedsQuote,
-    #[error("ALEX policy rejected: policy revision is stale")]
-    StalePolicyRevision,
-    #[error("ALEX policy rejected: venue configuration revision is stale")]
-    StaleConfigRevision,
-    #[error("ALEX policy rejected: helper code hash does not match policy")]
-    WrongCodeHash,
-    #[error("ALEX policy rejected: venue is paused")]
-    Paused,
-    #[error("ALEX policy rejected: venue admin state is unknown")]
-    UnknownAdminState,
-    #[error("ALEX policy rejected: price impact exceeds policy")]
-    PriceImpactExceeded,
-    #[error("ALEX policy rejected: exposure cap is invalid")]
-    InvalidExposureCap,
-    #[error("ALEX policy rejected: exposure exceeds policy cap")]
-    ExposureCapExceeded,
-    #[error("ALEX policy rejected: policy configuration is invalid")]
-    InvalidPolicyConfig,
 }
 
 #[cfg(test)]
