@@ -293,8 +293,16 @@ pub fn parse_event(
             let plan = value
                 .pointer("/data/plan/name")
                 .and_then(|v| v.as_str())
-                .or_else(|| value.pointer("/data/plan/plan_code").and_then(|v| v.as_str()))
-                .or_else(|| value.pointer("/data/metadata/plan").and_then(|v| v.as_str()))
+                .or_else(|| {
+                    value
+                        .pointer("/data/plan/plan_code")
+                        .and_then(|v| v.as_str())
+                })
+                .or_else(|| {
+                    value
+                        .pointer("/data/metadata/plan")
+                        .and_then(|v| v.as_str())
+                })
                 .unwrap_or("managed")
                 .to_string();
             // `data.id` is unique per object, not per event, so the event name
@@ -842,7 +850,13 @@ mod paystack_tests {
         let body = br#"{"event":"subscription.create"}"#;
         let sig = sign("sk_test_secret", body);
         assert_eq!(
-            verify_signature(Provider::Paystack, "sk_test_secret", &headers(&sig), body, 0),
+            verify_signature(
+                Provider::Paystack,
+                "sk_test_secret",
+                &headers(&sig),
+                body,
+                0
+            ),
             Ok(())
         );
         assert_eq!(
