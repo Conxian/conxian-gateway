@@ -76,7 +76,10 @@ pub async fn init_managed_store() -> Result<(), String> {
         crate::metered_usage_store::MeteredUsageStore::new(pool.clone()),
     )));
     crate::tenant_customer_store::set_global(Some(std::sync::Arc::new(
-        crate::tenant_customer_store::TenantCustomerStore::new(pool),
+        crate::tenant_customer_store::TenantCustomerStore::new(pool.clone()),
+    )));
+    crate::metered_charge_store::set_global(Some(std::sync::Arc::new(
+        crate::metered_charge_store::MeteredChargeStore::new(pool),
     )));
     Ok(())
 }
@@ -235,6 +238,10 @@ pub fn configure_routes(
         .route(
             "/billing/invoice/charge/{tenant_id}",
             post(crate::metered_invoice::charge_metered_amount),
+        )
+        .route(
+            "/billing/invoice/charge-cycle",
+            post(crate::metered_invoice::charge_cycle),
         )
         .route("/fiat/session", post(handlers::create_fiat_session))
         .route("/fiat/webhook", post(handlers::verify_fiat_webhook))

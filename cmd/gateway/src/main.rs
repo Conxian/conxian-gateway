@@ -18,7 +18,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::signal;
-use tracing::{error, info};
+use tokio::sync::watch;
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
 mod config;
@@ -523,12 +524,49 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .context("HTTP server failed")
         }),
+        CriticalTask::new("metered billing scheduler", metered_billing_scheduler),
     ];
 
     supervise(tasks, shutdown_signal(), CRITICAL_TASK_SHUTDOWN_GRACE).await?;
 
     info!("Conxian Gateway shut down successfully.");
     Ok(())
+}
+
+/// Runs the metered charge cycle at each billing-period boundary.
+///
+/// Best-effort by design: a billing misconfiguration or a transient provider
+/// failure is logged, never fatal — the next boundary retries. Only coordinated
+/// shutdown returns `Ok`. Idempotency lives in the charge cycle itself, so a
+/// boundary firing twice (clock skew, a manual trigger) cannot double-charge.
+async fn metered_billing_scheduler(mut shutdown: watch::Receiver<bool>) -> anyhow::Result<()> {
+    use conxian_api::metered_invoice::charge_cycle;
+    use conxian_api::usage_meter::{now_epoch_secs, USAGE_PERIOD_SECONDS};
+
+    loop {
+        let now = now_epoch_secs();
+        let next_boundary = now - (now % USAGE_PERIOD_SECONDS) + USAGE_PERIOD_SECONDS;
+        let until_next = next_boundary.saturating_sub(now).max(1);
+
+        tokio::select! {
+            _ = shutdown_requested(&mut shutdown) => return Ok(()),
+            _ = tokio::time::sleep(Duration::from_secs(until_next)) => {}
+        }
+
+        // No-op when the billing rail is not configured; the cycle fails closed
+        // otherwise, and we treat its error as retryable rather than fatal.
+        if conxian_api::metered_charge_store::global().is_none()
+            || conxian_api::paystack_checkout::CheckoutConfig::from_env().is_none()
+        {
+            continue;
+        }
+        match charge_cycle().await {
+            Ok(json) => info!(cycle = %json.0, "metered billing cycle completed"),
+            Err((status, json)) => {
+                warn!(status = status.as_u16(), detail = %json.0, "metered billing cycle failed; retrying next period")
+            }
+        }
+    }
 }
 
 async fn shutdown_signal() -> anyhow::Result<()> {
