@@ -126,6 +126,161 @@ pub async fn get_metered_amount(
     })))
 }
 
+/// Builds the `transaction/initialize` body for a metered-usage charge.
+///
+/// Pure and mirroring `paystack_checkout::initialize_body`, but the amount is
+/// the per-tenant metered total (not the env amount) and the metadata carries
+/// `grant: "metered"` so the webhook never mistakes a usage charge for a
+/// subscription (`subscription.create`) or a one-off grant (`grant: oneoff`).
+pub fn metered_charge_body(
+    config: &crate::paystack_checkout::CheckoutConfig,
+    tenant_id: &str,
+    email: &str,
+    amount_minor: i64,
+) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "email": email,
+        "currency": "ZAR",
+        "amount": amount_minor,
+        "metadata": { "tenant_id": tenant_id, "grant": "metered" },
+    });
+    if let Some(callback) = &config.callback_url {
+        body["callback_url"] = serde_json::Value::String(callback.clone());
+    }
+    body
+}
+
+/// `POST /billing/invoice/charge/{tenant_id}` — charge the current period's
+/// metered amount to the tenant's stored Paystack customer.
+///
+/// Operator-only, mounted on the private routes. Fails closed (503) when the
+/// durable store, the customer mapping, or the Paystack rail is unconfigured.
+///
+/// NOTE: this is a single, idempotency-free charge. Recording the charge and
+/// deduplicating per period (dunning) is the remaining step tracked in
+/// business #1591.
+pub async fn charge_metered_amount(
+    axum::extract::Path(tenant_id): axum::extract::Path<String>,
+) -> Result<axum::Json<serde_json::Value>, (axum::http::StatusCode, axum::Json<serde_json::Value>)>
+{
+    let Some(store) = crate::metered_usage_store::global() else {
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({ "error": "metered_usage_disabled" })),
+        ));
+    };
+    let now = crate::usage_meter::now_epoch_secs();
+    let period_start = (now - (now % crate::usage_meter::USAGE_PERIOD_SECONDS)) as i64;
+    let row = store
+        .read(&tenant_id, period_start)
+        .await
+        .map_err(|e| {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({ "error": "metered_store_unavailable", "detail": e.to_string() })),
+            )
+        })?
+        .unwrap_or_default();
+    let amount = price_usage(
+        row.relay_messages.max(0) as u64,
+        row.rwa_verifications.max(0) as u64,
+        row.settlement_ops.max(0) as u64,
+        zar_per_usd_from_env(),
+    );
+    if amount.zar_cents == 0 {
+        return Ok(axum::Json(serde_json::json!({
+            "status": "nothing_to_charge",
+            "tenant_id": tenant_id,
+            "period_start": period_start,
+            "zar_cents": 0,
+        })));
+    }
+    let Some(customer_store) = crate::tenant_customer_store::global() else {
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({ "error": "tenant_customer_mapping_disabled" })),
+        ));
+    };
+    let customer = customer_store
+        .get(&tenant_id)
+        .await
+        .map_err(|e| {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({ "error": "tenant_customer_store_unavailable", "detail": e.to_string() })),
+            )
+        })?;
+    let email = customer
+        .and_then(|(_, email)| email)
+        .filter(|e| e.contains('@'))
+        .ok_or_else(|| {
+            (
+                axum::http::StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({
+                    "error": "tenant_customer_missing",
+                    "detail": "the tenant has usage but no Paystack customer email; a subscription.create webhook must arrive first",
+                })),
+            )
+        })?;
+    let Some(config) = crate::paystack_checkout::CheckoutConfig::from_env() else {
+        return Err((
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            axum::Json(serde_json::json!({ "error": "checkout_not_configured" })),
+        ));
+    };
+
+    let body = metered_charge_body(&config, &tenant_id, &email, amount.zar_cents as i64);
+    let client = reqwest::Client::new();
+    let response = client
+        .post(format!("{}/transaction/initialize", config.api_base))
+        .bearer_auth(&config.secret_key)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|_| {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({ "error": "payment_provider_unreachable" })),
+            )
+        })?;
+    let status = response.status();
+    let payload: serde_json::Value = response.json().await.unwrap_or_default();
+    if !status.is_success() || payload.get("status").and_then(|v| v.as_bool()) != Some(true) {
+        return Err((
+            axum::http::StatusCode::BAD_GATEWAY,
+            axum::Json(serde_json::json!({
+                "error": "payment_provider_rejected",
+                "status": status.as_u16(),
+            })),
+        ));
+    }
+    let data = payload.get("data").cloned().unwrap_or_default();
+    let authorization_url = data
+        .get("authorization_url")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({ "error": "no_authorization_url" })),
+            )
+        })?
+        .to_string();
+    let reference = data
+        .get("reference")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    Ok(axum::Json(serde_json::json!({
+        "status": "charged",
+        "tenant_id": tenant_id,
+        "period_start": period_start,
+        "usd_cents": amount.usd_cents,
+        "zar_cents": amount.zar_cents,
+        "reference": reference,
+        "authorization_url": authorization_url,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,5 +324,26 @@ mod tests {
         let amount = price_usage(1, 1, 1, 17.367);
         assert_eq!(amount.usd_cents, 16);
         assert_eq!(amount.zar_cents, usd_cents_to_zar_cents(16, 17.367));
+    }
+
+    #[test]
+    fn metered_charge_body_sets_amount_grant_and_customer() {
+        let config = crate::paystack_checkout::CheckoutConfig {
+            secret_key: "sk_test".into(),
+            plan_code: None,
+            amount_minor: None,
+            callback_url: Some("https://cb.example".into()),
+            api_base: "https://api.paystack.co".into(),
+        };
+        let body = metered_charge_body(&config, "t1", "a@b.co", 1737);
+        assert_eq!(body["email"], "a@b.co");
+        assert_eq!(body["currency"], "ZAR");
+        assert_eq!(body["amount"], 1737);
+        assert_eq!(body["metadata"]["tenant_id"], "t1");
+        assert_eq!(body["metadata"]["grant"], "metered");
+        assert_eq!(body["callback_url"], "https://cb.example");
+        // The metered grant must NOT look like a one-off grant, so the webhook
+        // ignores the resulting charge.success rather than minting a key.
+        assert_ne!(body["metadata"]["grant"], "oneoff");
     }
 }
