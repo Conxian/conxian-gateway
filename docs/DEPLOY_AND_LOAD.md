@@ -5,7 +5,7 @@ The gateway has **two deployment modes** (see `docs/DEPLOY_MODES.md`):
 - **Managed** — Render service `conxian-gateway` (`srv-<redacted>`),
   branch `main`, served at `https://gateway.conxian.org`. This is the only public
   production instance and the CI deploy target (`.github/workflows/deploy.yml`).
-- **Sovereign reference** — DO droplet `conxian-gateway-node` (161.35.222.194,
+- **Sovereign reference** — DO droplet `conxian-gateway-node` (165.22.87.84,
   systemd, bare binary). A self-managed-lane demonstration host, not a production
   target. Deployed only by `scripts/deploy-sovereign.sh`.
 
@@ -26,7 +26,7 @@ host). `scripts/deploy-sovereign.sh` builds the released source, ships it, swaps
 the binary atomically and restarts:
 
 ```bash
-scripts/deploy-sovereign.sh --host 161.35.222.194 --ref origin/main
+scripts/deploy-sovereign.sh --host 165.22.87.84 --ref origin/main
 ```
 
 - Unit: `/etc/systemd/system/conxian-gateway.service` → `ExecStart=/usr/local/bin/conxian-gateway`,
