@@ -450,9 +450,15 @@ pub async fn get_x402_discovery() -> Json<Value> {
         .collect();
 
     Json(json!({
-        "x402Version": 1,
+        "x402Version": 2,
         "facilitator": API_BASE_URL,
         "asset": crate::x402::X402_ASSET,
+        "a2a_x402_extension": "https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.2",
+        "payment_status_metadata": [
+            "x402.payment.status",
+            "x402.payment.required",
+            "x402.payment.receipts"
+        ],
         "extensions": {
             "bazaar": {
                 "resources": payable

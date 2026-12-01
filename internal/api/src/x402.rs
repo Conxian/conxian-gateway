@@ -1,9 +1,9 @@
 use crate::{lightning::LightningAdapterError, AppState};
 use axum::{
     extract::{Request, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
     Json,
 };
 use base64::{
@@ -53,6 +53,36 @@ const PAYMENT_REQUIRED_ALIASES: &[&str] = &[
     "x-402-payment-required",
 ];
 const PAYMENT_SIGNATURE_ALIASES: &[&str] = &[PAYMENT_SIGNATURE_HEADER, "x-payment"];
+
+/// Build the x402 v2 `PaymentRequired` object as base64, for the standard
+/// `PAYMENT-REQUIRED` response header. The gateway's Lightning rail advertises a
+/// single accepted term (the server-issued Lightning invoice) so a conformant
+/// x402/a2a-x402 client can parse the demand without the custom JSON body.
+#[allow(clippy::too_many_arguments)]
+fn payment_required_v2(
+    challenge: &str,
+    invoice: &str,
+    amount_satoshi: u64,
+    asset: &str,
+    expiry: u64,
+    resource: &str,
+) -> String {
+    let obj = json!({
+        "version": "2",
+        "terms": {
+            "network": "lightning",
+            "asset": asset,
+            "amount": amount_satoshi.to_string(),
+            "currency": "sats",
+            "decimals": 0
+        },
+        "challenge": challenge,
+        "invoice": invoice,
+        "expiry": expiry,
+        "resource": resource
+    });
+    BASE64_STANDARD.encode(obj.to_string())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X402PaymentPayload {
@@ -150,19 +180,38 @@ pub async fn x402_filter(
                 )
                 .await
             {
-                Ok(issued) => Err((
-                    StatusCode::PAYMENT_REQUIRED,
-                    Json(json!({
-                        "error": "Payment Required",
-                        "code": "x402_required",
-                        "challenge": issued.challenge,
-                        "invoice": issued.bolt11,
-                        "amount_satoshi": issued.amount_satoshi,
-                        "asset": issued.asset,
-                        "expiry": issued.expiry,
-                        "resource": issued.resource
-                    })),
-                )),
+                Ok(issued) => {
+                    // x402 v2 conformance: emit the standard `PAYMENT-REQUIRED`
+                    // header (base64 PaymentRequired) alongside the JSON body so
+                    // conformant x402/a2a-x402 clients can parse the demand.
+                    let pr = payment_required_v2(
+                        &issued.challenge,
+                        &issued.bolt11,
+                        issued.amount_satoshi,
+                        &issued.asset,
+                        issued.expiry,
+                        &issued.resource,
+                    );
+                    let mut headers = HeaderMap::new();
+                    if let Ok(value) = HeaderValue::from_str(&pr) {
+                        headers.insert(HeaderName::from_static(PAYMENT_REQUIRED_HEADER), value);
+                    }
+                    Ok((
+                        StatusCode::PAYMENT_REQUIRED,
+                        headers,
+                        Json(json!({
+                            "error": "Payment Required",
+                            "code": "x402_required",
+                            "challenge": issued.challenge,
+                            "invoice": issued.bolt11,
+                            "amount_satoshi": issued.amount_satoshi,
+                            "asset": issued.asset,
+                            "expiry": issued.expiry,
+                            "resource": issued.resource
+                        })),
+                    )
+                        .into_response())
+                }
                 Err(e) => Err(x402_settlement_error(path, "unissued", e)),
             };
         }
@@ -500,6 +549,20 @@ mod tests {
     use super::*;
     use ax_test_utils::build_headers;
     use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn payment_required_v2_emits_base64_x402_v2_object() {
+        let b64 = payment_required_v2("challenge-id", "lnbc-invoice", 1000, "sBTC", 900, "/settle");
+        let decoded = String::from_utf8(BASE64_STANDARD.decode(&b64).unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&decoded).unwrap();
+        assert_eq!(v["version"], "2");
+        assert_eq!(v["terms"]["network"], "lightning");
+        assert_eq!(v["terms"]["asset"], "sBTC");
+        assert_eq!(v["terms"]["amount"], "1000");
+        assert_eq!(v["challenge"], "challenge-id");
+        assert_eq!(v["invoice"], "lnbc-invoice");
+        assert_eq!(v["resource"], "/settle");
+    }
 
     #[test]
     fn parse_x402_payload_rejects_missing_proof_refs() {
