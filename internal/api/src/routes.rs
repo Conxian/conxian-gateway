@@ -313,17 +313,12 @@ pub fn configure_routes(
             post(handlers::aggregate_musig2_keys),
         )
         .route("/verify/worldcoin", post(world_id::verify_world_id))
-        .route("/nwc/relay", post(handlers::nwc_relay_settle))
         .route("/m2m/settle", post(handlers::settle_m2m))
         .route(
             "/canton/state/translate",
             post(handlers::translate_canton_state),
         )
-        .route("/ccip/route", post(handlers::route_ccip_message))
-        .route(
-            "/rwa/machine/verify-revenue",
-            post(handlers::verify_machine_rwa_revenue),
-        );
+        .route("/ccip/route", post(handlers::route_ccip_message));
     let private_routes = private_routes
         .layer(middleware::from_fn_with_state(state.clone(), x402_filter))
         .layer(middleware::from_fn(move |req, next| {
@@ -458,6 +453,13 @@ pub fn configure_routes(
         .route("/agent/propose", post(handlers::ingress_iso20022))
         .route("/agent/verify", post(handlers::verify_attestation))
         .route("/agent/chains", get(handlers::list_supported_chains))
+        // Metered customer operations moved off the admin router so a `cxn_agent_*`
+        // key can use them (gateway#1133). Same paths -> metering unchanged.
+        .route("/nwc/relay", post(handlers::nwc_relay_settle))
+        .route(
+            "/rwa/machine/verify-revenue",
+            post(handlers::verify_machine_rwa_revenue),
+        )
         .layer(middleware::from_fn_with_state(
             managed_auth.clone(),
             managed_auth_middleware,
