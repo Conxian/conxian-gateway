@@ -55,9 +55,11 @@ jobs:
         env:
           HOST: ${{ secrets.DO_DEPLOY_HOST }}
           USER: ${{ secrets.DO_DEPLOY_USER }}
+          ONBOARDING_TOKEN: ${{ secrets.ONBOARDING_TOKEN }}
         run: |
           set -euo pipefail
-          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" bash -s <<'REMOTE'
+          [[ -n "${ONBOARDING_TOKEN}" ]] || { echo "error: ONBOARDING_TOKEN is not configured" >&2; exit 1; }
+          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" ONBOARDING_TOKEN="${ONBOARDING_TOKEN}" bash -s <<'REMOTE'
           set -euo pipefail
           ENV_FILE=/etc/conxian-gateway.env
           [[ -f "${ENV_FILE}" ]] || { echo "error: ${ENV_FILE} missing" >&2; exit 1; }
@@ -69,6 +71,7 @@ jobs:
               printf '%s=%s\n' "${k}" "${v}" >> "${ENV_FILE}"
             fi
           }
+          set_env ONBOARDING_TOKEN "${ONBOARDING_TOKEN}"
           set_env SELF_SERVE_SIGNUP_ENABLED true
           set_env SELF_SERVE_MAX_TENANTS 1000
           systemctl daemon-reload
