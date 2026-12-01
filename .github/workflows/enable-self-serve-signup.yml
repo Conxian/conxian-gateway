@@ -1,0 +1,103 @@
+name: Enable self-serve signup (managed gateway)
+
+# Operational runbook-as-workflow: flip the managed gateway's open self-service
+# sandbox lane on. The lane is already implemented and declared `true` in
+# render.yaml, but the managed droplet's runtime env (`/etc/conxian-gateway.env`)
+# predates that and has it off, so `POST /api/v1/signup` answers 404 and the
+# site's free-sandbox path dead-ends.
+#
+# Idempotent: the env update replaces an existing key or appends it, so a re-run
+# is a no-op. Fail-closed: it verifies the public surface is healthy and the
+# signup lane is actually mounted before declaring success.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: enable-self-serve-signup
+  cancel-in-progress: false
+
+env:
+  PUBLIC_BASE_URL: https://api.conxian-labs.com
+
+jobs:
+  enable:
+    name: Enable signup and verify
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Require deploy credentials
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          for v in HOST USER KEY; do
+            if [[ -z "${!v}" ]]; then echo "error: ${v} is not configured in the production environment" >&2; exit 1; fi
+          done
+
+      - name: Install SSH key
+        env:
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${KEY}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Enable the self-serve lane
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" bash -s <<'REMOTE'
+          set -euo pipefail
+          ENV_FILE=/etc/conxian-gateway.env
+          [[ -f "${ENV_FILE}" ]] || { echo "error: ${ENV_FILE} missing" >&2; exit 1; }
+          set_env() {
+            local k="$1" v="$2"
+            if grep -qE "^${k}=" "${ENV_FILE}"; then
+              sed -i "s#^${k}=.*#${k}=${v}#" "${ENV_FILE}"
+            else
+              printf '%s=%s\n' "${k}" "${v}" >> "${ENV_FILE}"
+            fi
+          }
+          set_env SELF_SERVE_SIGNUP_ENABLED true
+          set_env SELF_SERVE_MAX_TENANTS 1000
+          systemctl daemon-reload
+          systemctl restart conxian-gateway
+          systemctl is-active conxian-gateway
+          REMOTE
+
+      - name: Smoke-check the public surface
+        run: |
+          set -uo pipefail
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${PUBLIC_BASE_URL}/api/v1/health" || true)
+            if [[ "${code}" == "200" ]]; then echo "healthy (attempt ${i})"; exit 0; fi
+            sleep 5
+          done
+          echo "error: ${PUBLIC_BASE_URL}/api/v1/health did not return 200" >&2
+          exit 1
+
+      - name: Verify the signup lane is mounted
+        run: |
+          set -uo pipefail
+          # A malformed tenant_id is rejected before any provisioning. 400 means
+          # the lane is mounted (validation ran); 404 means it is still off.
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+            -X POST "${PUBLIC_BASE_URL}/api/v1/signup" \
+            -H 'Content-Type: application/json' -d '{"tenant_id":"INVALID!!!"}' || true)
+          echo "signup (malformed tenant) -> ${code}"
+          if [[ "${code}" == "404" ]]; then
+            echo "error: signup lane is still unmounted" >&2
+            exit 1
+          fi
+          echo "self-serve signup lane is mounted"
