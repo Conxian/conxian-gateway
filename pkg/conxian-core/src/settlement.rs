@@ -49,6 +49,10 @@ pub enum SettlementSource {
     MBridge,
     Erp,
     DlcBond,
+    /// BitVM2 job-card settlement proposal — the gateway records the BitVM
+    /// attestation and produces a proposal; it does not cryptographically verify
+    /// the BitVM2 proof (proposal-only, Gateway #1116).
+    Bitvm,
     /// G-C3: Machine-to-Machine settlement — autonomous value transfer between DePIN
     /// devices, AI agents, or IoT infrastructure. Non-custodial by design.
     MachineToMachine,
@@ -100,6 +104,7 @@ impl SettlementSource {
             Self::MBridge => "MBRIDGE",
             Self::Erp => "ERP",
             Self::DlcBond => "DLC_BOND",
+            Self::Bitvm => "BITVM",
             Self::MachineToMachine => "M2M",
         }
     }
@@ -127,6 +132,7 @@ impl SettlementSource {
             Self::Spfs => SanctionsRisk::Critical,
             // Bitcoin-native — sanctions-resistant by design (non-custodial)
             Self::DlcBond => SanctionsRisk::Low,
+            Self::Bitvm => SanctionsRisk::Low,
             // M2M — machine-native, non-custodial, sanctions-neutral
             Self::MachineToMachine => SanctionsRisk::Low,
         }
