@@ -8,10 +8,9 @@ use bitcoin::{
     TxIn, TxOut, Witness,
 };
 use conxian_core::{
-    Attestation, AttestationRequest, BitVmAttestation, ConxianError, ConxianJobCard,
-    ConxianResult, DlcBond, JobCardSettlementRequest, NormalizedSettlement, OfflineReceipt,
-    SettlementEnvelope, SettlementFinality, SettlementIdentifiers, SettlementSource,
-    SettlementStatus,
+    Attestation, AttestationRequest, BitVmAttestation, ConxianError, ConxianJobCard, ConxianResult,
+    DlcBond, JobCardSettlementRequest, NormalizedSettlement, OfflineReceipt, SettlementEnvelope,
+    SettlementFinality, SettlementIdentifiers, SettlementSource, SettlementStatus,
 };
 use secp256k1::{Message, Secp256k1};
 use sha2::{Digest, Sha256};
@@ -1130,7 +1129,8 @@ mod zkc_tests {
         // No trust root configured -> fail closed (never a false success).
         std::env::remove_var("BITVM_TRUSTED_VERIFIERS");
         assert!(matches!(
-            verifier.verify_bitvm_attestation(&make("verifier-1", commitment.clone()), payload_hash),
+            verifier
+                .verify_bitvm_attestation(&make("verifier-1", commitment.clone()), payload_hash),
             Err(ConxianError::VerifierUnavailable)
         ));
 
