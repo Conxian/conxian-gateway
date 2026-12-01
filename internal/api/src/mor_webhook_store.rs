@@ -219,6 +219,8 @@ pub const TENANT_CUSTOMERS_MIGRATION: &str =
     include_str!("../../../migrations/0007_tenant_customers.sql");
 pub const METERED_CHARGES_MIGRATION: &str =
     include_str!("../../../migrations/0008_metered_charges.sql");
+pub const METERED_CHARGE_ATTEMPT_MIGRATION: &str =
+    include_str!("../../../migrations/0009_metered_charge_attempt.sql");
 
 /// Applies the idempotent schema migrations to `pool`.
 ///
@@ -242,6 +244,10 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), String> {
         ("0006_metered_usage", METERED_USAGE_MIGRATION),
         ("0007_tenant_customers", TENANT_CUSTOMERS_MIGRATION),
         ("0008_metered_charges", METERED_CHARGES_MIGRATION),
+        (
+            "0009_metered_charge_attempt",
+            METERED_CHARGE_ATTEMPT_MIGRATION,
+        ),
     ] {
         sqlx::raw_sql(sql)
             .execute(pool)

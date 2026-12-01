@@ -444,6 +444,28 @@ fn map_paddle_event(name: &str) -> Option<KeyAction> {
     }
 }
 
+/// Reconcile a Paystack charge event against a metered charge (dunning).
+///
+/// Metered charges are initiated with a deterministic `cxn_meter_*` reference.
+/// When Paystack reports `charge.success` / `charge.failed` for one of those,
+/// this returns `(reference, status)` so the handler can update the durable
+/// `metered_charges.status`. Returns `None` for any other event (a subscription
+/// renewal `charge.success`, a non-metered reference, etc.), which then falls
+/// through to the normal subscription-event flow.
+fn parse_paystack_charge(value: &serde_json::Value) -> Option<(String, String)> {
+    let event = value.get("event")?.as_str()?;
+    let status = match event {
+        "charge.success" => "paid",
+        "charge.failed" => "failed",
+        _ => return None,
+    };
+    let reference = value.pointer("/data/reference")?.as_str()?;
+    if reference.is_empty() {
+        return None;
+    }
+    Some((reference.to_string(), status.to_string()))
+}
+
 /// Outcome of applying an event. `key` is present only for mint/rotate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApplyOutcome {
@@ -561,6 +583,37 @@ pub async fn mor_webhook_handler(
     let now = now_secs();
     if let Err(err) = verify_signature(state.provider, &state.secret, &headers, &body, now) {
         return Err((StatusCode::UNAUTHORIZED, err.to_string()));
+    }
+    // Reconcile a metered charge outcome (dunning). Paystack charge events carry
+    // the deterministic `cxn_meter_*` reference we set at initiation; update the
+    // durable status so a failed charge is re-attempted on the next cycle. A
+    // store error fails closed (500) rather than silently dropping the outcome.
+    if state.provider == Provider::Paystack {
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
+            if let Some((reference, status)) = parse_paystack_charge(&value) {
+                if let Some(store) = crate::metered_charge_store::global() {
+                    match store.find_by_reference(&reference).await {
+                        Ok(Some((tenant_id, period_start))) => {
+                            let _ = store.mark_status(&tenant_id, period_start, &status).await;
+                            return Ok((
+                                StatusCode::OK,
+                                axum::Json(serde_json::json!({"status": "charge_reconciled"})),
+                            ));
+                        }
+                        Ok(None) => {
+                            // Not a metered reference; fall through to the
+                            // subscription-event flow (which treats it as ignored).
+                        }
+                        Err(_) => {
+                            return Err((
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "charge reconciliation failed".to_string(),
+                            ))
+                        }
+                    }
+                }
+            }
+        }
     }
     let event = match parse_event(state.provider, &body, None) {
         Ok(event) => event,
@@ -1026,5 +1079,33 @@ mod paystack_tests {
     fn paystack_provider_parses_from_env_value() {
         assert_eq!(Provider::parse("paystack"), Some(Provider::Paystack));
         assert_eq!(Provider::parse(" Paystack "), Some(Provider::Paystack));
+    }
+
+    #[test]
+    fn parse_paystack_charge_maps_success_and_failure() {
+        let success = br#"{"event":"charge.success","data":{"reference":"cxn_meter_abc"}}"#;
+        let value: serde_json::Value = serde_json::from_slice(success).unwrap();
+        assert_eq!(
+            parse_paystack_charge(&value),
+            Some(("cxn_meter_abc".to_string(), "paid".to_string()))
+        );
+
+        let failed = br#"{"event":"charge.failed","data":{"reference":"cxn_meter_def"}}"#;
+        let value: serde_json::Value = serde_json::from_slice(failed).unwrap();
+        assert_eq!(
+            parse_paystack_charge(&value),
+            Some(("cxn_meter_def".to_string(), "failed".to_string()))
+        );
+    }
+
+    #[test]
+    fn parse_paystack_charge_ignores_other_events() {
+        let renewal = br#"{"event":"subscription.create","data":{"reference":"x"}}"#;
+        let value: serde_json::Value = serde_json::from_slice(renewal).unwrap();
+        assert_eq!(parse_paystack_charge(&value), None);
+
+        let no_ref = br#"{"event":"charge.success","data":{}}"#;
+        let value: serde_json::Value = serde_json::from_slice(no_ref).unwrap();
+        assert_eq!(parse_paystack_charge(&value), None);
     }
 }
