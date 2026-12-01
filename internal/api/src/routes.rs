@@ -449,6 +449,13 @@ pub fn configure_routes(
             get(crate::capabilities::get_capabilities),
         )
         .route("/agent/settle", post(handlers::settle_job_card))
+        // Proposal-only settlement (vision: external-settlement-proposal-only-tee).
+        // A customer holding a `cxn_agent_*` key submits an ISO 20022 payload with
+        // a TEE attestation + trust metadata and receives a SettlementProposal; the
+        // gateway proposes, it never executes funds movement. Same fail-closed path
+        // (`enforce_ingress_trust_policy` + `verify_tee_settlement_attestation`) as
+        // the admin-only `/iso20022/pacs008` ingress.
+        .route("/agent/propose", post(handlers::ingress_iso20022))
         .route("/agent/verify", post(handlers::verify_attestation))
         .route("/agent/chains", get(handlers::list_supported_chains))
         .layer(middleware::from_fn_with_state(
