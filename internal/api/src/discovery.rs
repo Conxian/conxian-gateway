@@ -184,6 +184,18 @@ fn openapi_document() -> Value {
                     "responses": { "200": { "description": "Current balance." } }
                 }
             },
+            "/api/v1/agent": {
+                "get": {
+                    "operationId": "agentRoot",
+                    "summary": "Managed-agent discovery root (the signup-advertised endpoint)",
+                    "description": "Discovery document for a signed-up tenant. Links the managed sub-resources. Requires a managed key or bearer token.",
+                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
+                    "responses": {
+                        "200": { "description": "Discovery document." },
+                        "401": { "description": "Missing or invalid key." }
+                    }
+                }
+            },
             "/api/v1/agent/capabilities": {
                 "get": {
                     "operationId": "agentCapabilities",
@@ -513,6 +525,7 @@ mod tests {
         assert_eq!(doc["openapi"], "3.1.0");
         let paths = doc["paths"].as_object().expect("paths object");
         assert!(paths.contains_key("/api/v1/health"));
+        assert!(paths.contains_key("/api/v1/agent"));
         assert!(paths.contains_key("/api/v1/agent/settle"));
         // The self-serve onboarding lane (#713) is advertised.
         assert!(paths.contains_key("/api/v1/onboard"));
