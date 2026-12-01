@@ -11,9 +11,8 @@ use axum::{
 };
 use conxian_compliance::SovereignCommit;
 use conxian_core::{
-    evaluate_trust_metadata_json, AttestationRequest, ConxianError, ConxianResult,
-    JobCardSettlementRequest, Persistence, PersistentState, SettlementEnvelope, SettlementProposal,
-    TrustPolicyDecision,
+    evaluate_trust_metadata_json, AttestationRequest, ConxianError, JobCardSettlementRequest,
+    Persistence, PersistentState, SettlementEnvelope, SettlementProposal, TrustPolicyDecision,
 };
 use conxian_engine::{
     MBridgeAdapter, MBridgeAttestationPayload, PapssAdapter, PapssAttestationPayload,
@@ -369,44 +368,45 @@ pub async fn sync_erp_ledger(
 
 pub async fn settle_job_card(
     State(state): State<AppState>,
-    headers: HeaderMap,
     Json(payload): Json<JobCardSettlementRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    match finalize_job_card_settlement(state.compliance.verify_bitvm2_settlement(&payload), || {
-        state.compliance.commit_job_card(&payload.job_card)
-    }) {
-        Ok(txid) => {
-            // #974: accumulate the priced protocol fee the market carried on the
-            // settlement headers. A settlement without priced headers (or an
-            // unpriced self-hosted call) accumulates nothing.
-            let intent = &payload.job_card.work_intent;
-            crate::protocol_fee::accumulate(crate::protocol_fee::record_from_headers(
-                &headers,
-                &txid,
-                &intent.receiver_address,
-                intent.amount_sbtc,
-                Some(txid.clone()),
-            ));
-            Ok(Json(json!({ "status": "success", "txid": txid })))
-        }
-        Err(ConxianError::VerifierUnavailable) => Err(verifier_unavailable_response("bitvm")),
-        Err(e) => Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
-        )),
-    }
-}
+    // Proposal-only settlement (Gateway #1116): validate the job card and return
+    // a settlement proposal. The gateway does not verify a BitVM2 proof or assert
+    // finality — execution happens elsewhere, and the gateway holds no key.
+    let envelope = state
+        .compliance
+        .propose_job_card_settlement(&payload)
+        .map_err(|e| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
+            )
+        })?;
 
-fn finalize_job_card_settlement<F>(
-    verification: ConxianResult<String>,
-    commit_job_card: F,
-) -> ConxianResult<String>
-where
-    F: FnOnce() -> ConxianResult<()>,
-{
-    let txid = verification?;
-    commit_job_card()?;
-    Ok(txid)
+    if let Err(e) = state.compliance.screen_sanctions(&envelope) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
+        ));
+    }
+
+    let raw_payload_hash = envelope.payload.raw_payload_hash.clone();
+    let proposal = build_settlement_proposal(
+        &state,
+        envelope,
+        conxian_core::AttestationRequest::BitVm(payload.bitvm_attestation),
+        &raw_payload_hash,
+    )?;
+
+    record_settlement(&state, &proposal).await;
+    let _ = state.compliance.commit_settlement(&proposal.envelope);
+
+    Ok(Json(json!({
+        "status": "proposed",
+        "proposal_id": proposal.proposal_id,
+        "state": proposal.state,
+        "created_at": proposal.created_at,
+    })))
 }
 
 pub async fn generate_iso_payment(
@@ -2822,22 +2822,5 @@ pub async fn execute_bitflow_swap(
     ))
 }
 
-#[cfg(test)]
-mod settlement_tests {
-    use super::finalize_job_card_settlement;
-    use conxian_core::ConxianError;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    #[test]
-    fn unavailable_verifier_never_commits_job_card() {
-        let commit_called = AtomicBool::new(false);
-
-        let result = finalize_job_card_settlement(Err(ConxianError::VerifierUnavailable), || {
-            commit_called.store(true, Ordering::SeqCst);
-            Ok(())
-        });
-
-        assert!(matches!(result, Err(ConxianError::VerifierUnavailable)));
-        assert!(!commit_called.load(Ordering::SeqCst));
-    }
-}
+// Proposal-only settlement is covered by the compliance-level
+// `propose_job_card_settlement` tests in `internal/compliance/src/zkc.rs`.
