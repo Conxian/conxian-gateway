@@ -8,9 +8,10 @@ use bitcoin::{
     TxIn, TxOut, Witness,
 };
 use conxian_core::{
-    Attestation, AttestationRequest, ConxianError, ConxianJobCard, ConxianResult, DlcBond,
-    JobCardSettlementRequest, NormalizedSettlement, OfflineReceipt, SettlementEnvelope,
-    SettlementFinality, SettlementIdentifiers, SettlementSource, SettlementStatus,
+    Attestation, AttestationRequest, BitVmAttestation, ConxianError, ConxianJobCard,
+    ConxianResult, DlcBond, JobCardSettlementRequest, NormalizedSettlement, OfflineReceipt,
+    SettlementEnvelope, SettlementFinality, SettlementIdentifiers, SettlementSource,
+    SettlementStatus,
 };
 use secp256k1::{Message, Secp256k1};
 use sha2::{Digest, Sha256};
@@ -125,6 +126,21 @@ impl ZkcVerifier {
         request: &AttestationRequest,
         expected_payload: &str,
     ) -> ConxianResult<Attestation> {
+        // BitVM attestations are structurally distinct from TEE (ECDSA/Schnorr)
+        // attestations: they name a trusted verifier and commit to the payload via
+        // a commitment hash. The BitVM proof itself is verified off-gateway by the
+        // configured trusted verifier; the gateway enforces that trust root + that
+        // the commitment binds THIS payload (fail-closed).
+        if let AttestationRequest::BitVm(att) = request {
+            self.verify_bitvm_attestation(att, expected_payload)?;
+            return Ok(Attestation {
+                device_id: att.prover_id.clone(),
+                signature: att.proof_hash.clone(),
+                payload: expected_payload.to_string(),
+                public_key: att.verifier_address.clone(),
+            });
+        }
+
         let att = self.verify_tee_attestation(request)?;
         if att.payload != expected_payload {
             return Err(ConxianError::Compliance(
@@ -132,6 +148,60 @@ impl ZkcVerifier {
             ));
         }
         Ok(att)
+    }
+
+    /// Verify a BitVM settlement attestation.
+    ///
+    /// Security boundary: `verifier_address` MUST be one of the operator-configured
+    /// `BITVM_TRUSTED_VERIFIERS` (comma-separated). If none are configured the call
+    /// fails closed with `VerifierUnavailable` — it never returns a false success.
+    /// The attestation must also *bind* the payload: `commitment_hash` is the
+    /// SHA-256 over `payload_hash:state_root:prover_id`. The BitVM proof is
+    /// verified by the trusted verifier off-gateway; the gateway does not
+    /// re-implement the BitVM2 proof system.
+    pub fn verify_bitvm_attestation(
+        &self,
+        att: &BitVmAttestation,
+        payload_hash: &str,
+    ) -> ConxianResult<()> {
+        let trusted: Vec<String> = std::env::var("BITVM_TRUSTED_VERIFIERS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+        if trusted.is_empty() {
+            return Err(ConxianError::VerifierUnavailable);
+        }
+        if !trusted.iter().any(|v| v == &att.verifier_address) {
+            return Err(ConxianError::Compliance(format!(
+                "Untrusted BitVM verifier: {}",
+                att.verifier_address
+            )));
+        }
+        if att.prover_id.trim().is_empty() || att.state_root.trim().is_empty() {
+            return Err(ConxianError::Compliance(
+                "BitVM attestation missing prover_id/state_root".to_string(),
+            ));
+        }
+        if att.proof_hash.len() != 64 || !att.proof_hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(ConxianError::Compliance(
+                "BitVM proof_hash must be 64 hex characters".to_string(),
+            ));
+        }
+        let mut h = Sha256::new();
+        h.update(payload_hash.as_bytes());
+        h.update(b":");
+        h.update(att.state_root.as_bytes());
+        h.update(b":");
+        h.update(att.prover_id.as_bytes());
+        let expected = hex::encode(h.finalize());
+        if expected != att.commitment_hash {
+            return Err(ConxianError::Compliance(
+                "BitVM commitment does not bind the payload".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn validate_iso20022_xml_structure(&self, xml_str: &str) -> ConxianResult<()> {
@@ -1034,6 +1104,49 @@ mod zkc_tests {
 
         assert_eq!(result.device_id, device_id);
         assert_eq!(result.payload, payload);
+    }
+
+    #[test]
+    fn test_verify_bitvm_attestation_trust_binding_and_fail_closed() {
+        let payload_hash = "abc123";
+        let state_root = "state-root-1";
+        let prover_id = "prover-1";
+        let mut h = Sha256::new();
+        h.update(payload_hash.as_bytes());
+        h.update(b":");
+        h.update(state_root.as_bytes());
+        h.update(b":");
+        h.update(prover_id.as_bytes());
+        let commitment = hex::encode(h.finalize());
+        let make = |verifier: &str, commitment: String| BitVmAttestation {
+            prover_id: prover_id.to_string(),
+            commitment_hash: commitment,
+            state_root: state_root.to_string(),
+            proof_hash: "0".repeat(64),
+            verifier_address: verifier.to_string(),
+        };
+        let verifier = ZkcVerifier::new();
+
+        // No trust root configured -> fail closed (never a false success).
+        std::env::remove_var("BITVM_TRUSTED_VERIFIERS");
+        assert!(matches!(
+            verifier.verify_bitvm_attestation(&make("verifier-1", commitment.clone()), payload_hash),
+            Err(ConxianError::VerifierUnavailable)
+        ));
+
+        // Trust root configured -> trusted + bound passes; rogue verifier and a
+        // tampered (non-binding) commitment are rejected.
+        std::env::set_var("BITVM_TRUSTED_VERIFIERS", "verifier-1,verifier-2");
+        assert!(verifier
+            .verify_bitvm_attestation(&make("verifier-1", commitment.clone()), payload_hash)
+            .is_ok());
+        assert!(verifier
+            .verify_bitvm_attestation(&make("rogue", commitment.clone()), payload_hash)
+            .is_err());
+        assert!(verifier
+            .verify_bitvm_attestation(&make("verifier-1", "f".repeat(64)), payload_hash)
+            .is_err());
+        std::env::remove_var("BITVM_TRUSTED_VERIFIERS");
     }
 
     #[test]
