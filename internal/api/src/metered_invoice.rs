@@ -158,12 +158,14 @@ pub fn metered_charge_body(
 /// backstop for idempotency: even if two gateways race past the local
 /// `metered_charges` dedup, only one can ever initialize a transaction for the
 /// same period.
-pub fn metered_reference(tenant_id: &str, period_start: i64) -> String {
+pub fn metered_reference(tenant_id: &str, period_start: i64, attempt: i32) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(tenant_id.as_bytes());
     hasher.update(b":");
     hasher.update(period_start.to_string().as_bytes());
+    hasher.update(b":");
+    hasher.update(attempt.to_string().as_bytes());
     let digest = hasher.finalize();
     format!("cxn_meter_{}", hex::encode(&digest[..8]))
 }
@@ -212,15 +214,17 @@ async fn charge_tenant_for_period(
         })));
     }
 
-    // Idempotency gate: never call the provider for a period we already charged.
+    // Idempotency gate: never call the provider for a period whose charge is
+    // still `initiated` or has resolved to `paid`. A `failed` charge is
+    // re-attempted with the next attempt number (and a fresh reference).
     let Some(charge_store) = crate::metered_charge_store::global() else {
         return Err((
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(serde_json::json!({ "error": "metered_charge_store_disabled" })),
         ));
     };
-    let already = charge_store
-        .already_charged(tenant_id, period_start)
+    let state = charge_store
+        .get_state(tenant_id, period_start)
         .await
         .map_err(|e| {
             (
@@ -228,14 +232,19 @@ async fn charge_tenant_for_period(
                 axum::Json(serde_json::json!({ "error": "metered_charge_store_unavailable", "detail": e.to_string() })),
             )
         })?;
-    if already {
-        return Ok(axum::Json(serde_json::json!({
-            "status": "already_charged",
-            "tenant_id": tenant_id,
-            "period_start": period_start,
-            "zar_cents": amount.zar_cents,
-        })));
-    }
+    let attempt = match &state {
+        Some((_, status, _)) if status == "paid" || status == "initiated" => {
+            return Ok(axum::Json(serde_json::json!({
+                "status": "already_charged",
+                "tenant_id": tenant_id,
+                "period_start": period_start,
+                "zar_cents": amount.zar_cents,
+            })));
+        }
+        Some((_, _, last_attempt)) => last_attempt + 1,
+        None => 0,
+    };
+    let retrying = state.is_some();
 
     let Some(customer_store) = crate::tenant_customer_store::global() else {
         return Err((
@@ -271,7 +280,7 @@ async fn charge_tenant_for_period(
         ));
     };
 
-    let reference = metered_reference(tenant_id, period_start);
+    let reference = metered_reference(tenant_id, period_start, attempt);
     let body = metered_charge_body(
         &config,
         tenant_id,
@@ -317,17 +326,33 @@ async fn charge_tenant_for_period(
 
     // Record the charge. A `false` means a concurrent writer already recorded
     // it; that is still correct because the deterministic reference means the
-    // provider accepted at most one transaction.
-    let _ = charge_store
-        .record(
-            tenant_id,
-            period_start,
-            &reference,
-            &authorization_url,
-            "initiated",
-            crate::usage_meter::now_epoch_secs() as i64,
-        )
-        .await;
+    // provider accepted at most one transaction. A retry overwrites the failed
+    // row in place; the fresh attempt number guarantees a new reference.
+    let now = crate::usage_meter::now_epoch_secs() as i64;
+    let _ = if retrying {
+        charge_store
+            .reinitiate(
+                tenant_id,
+                period_start,
+                &reference,
+                &authorization_url,
+                attempt,
+                now,
+            )
+            .await
+    } else {
+        charge_store
+            .record(
+                tenant_id,
+                period_start,
+                &reference,
+                &authorization_url,
+                "initiated",
+                attempt,
+                now,
+            )
+            .await
+    };
 
     Ok(axum::Json(serde_json::json!({
         "status": "charged",
@@ -336,6 +361,7 @@ async fn charge_tenant_for_period(
         "usd_cents": amount.usd_cents,
         "zar_cents": amount.zar_cents,
         "reference": reference,
+        "attempt": attempt,
         "authorization_url": authorization_url,
     })))
 }
@@ -481,13 +507,15 @@ mod tests {
 
     #[test]
     fn metered_reference_is_deterministic_and_unique() {
-        let a = metered_reference("t1", 1_000);
-        let a_again = metered_reference("t1", 1_000);
-        let different_tenant = metered_reference("t2", 1_000);
-        let different_period = metered_reference("t1", 2_000);
+        let a = metered_reference("t1", 1_000, 0);
+        let a_again = metered_reference("t1", 1_000, 0);
+        let different_tenant = metered_reference("t2", 1_000, 0);
+        let different_period = metered_reference("t1", 2_000, 0);
+        let different_attempt = metered_reference("t1", 1_000, 1);
         assert_eq!(a, a_again);
         assert_ne!(a, different_tenant);
         assert_ne!(a, different_period);
+        assert_ne!(a, different_attempt);
         // Paystack references are alphanumeric plus `-` and `_`.
         assert!(a
             .chars()
