@@ -1,0 +1,34 @@
+name: Dependabot auto-merge
+
+# Dependabot-triggered runs do not receive Actions/org secrets (even under
+# `pull_request_target`), and `gh pr merge` rejects `--auto` together with
+# `--admin`. So this runs on a schedule, outside the Dependabot trigger context,
+# where `ORG_RECONCILE_PAT` resolves, and arms checks-gated auto-merge
+# (`--auto --merge`, no `--admin`) on every open Dependabot PR targeting `dev`
+# (which requires 0 approvals). GitHub still enforces every required status
+# check, so a breaking bump never merges — the human wait is removed, not the
+# safety gate.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  enable-auto-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Arm auto-merge on open Dependabot PRs targeting dev
+        env:
+          GH_TOKEN: ${{ secrets.ORG_RECONCILE_PAT }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh pr list --repo "$REPO" --state open --author "app/dependabot" \
+            --base dev --limit 100 --json number -q '.[].number' | while read -r pr; do
+              echo "Arming auto-merge on #$pr"
+              gh pr merge --auto --merge "$pr" --repo "$REPO" || true
+            done
