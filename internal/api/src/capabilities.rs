@@ -4,6 +4,7 @@ use axum::{extract::State, http::header, Json};
 use lib_conxian_core::capability::CHAIN_TAXONOMY_VERSION;
 use lib_conxian_core::control_model::{chain_family_for, Chain, ALL_CHAINS};
 use serde::Serialize;
+use serde_json::json;
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +20,8 @@ const ALWAYS_ON_CAPABILITIES: &[&str] = &["dlc"];
 pub struct AdapterHealth {
     pub height: u64,
     pub observed_at: i64,
+    /// A bounded `prepare` round-trip succeeded; qualifies `prepare` only.
+    pub prepare_ok: bool,
 }
 
 /// Structural evidence for one advertised capability. Every field is
@@ -184,13 +187,19 @@ pub fn discover_registered_adapters_with_observations(
                 let observed = observations.get(&adapter_id);
                 let (health, qualified_operations, evidence, observed_height, observed_at) =
                     match observed {
-                        Some(obs) => (
-                            "observed",
-                            vec!["observe".to_string()],
-                            observed_evidence(obs.height),
-                            Some(obs.height),
-                            Some(obs.observed_at),
-                        ),
+                        Some(obs) => {
+                            let mut qualified = vec!["observe".to_string()];
+                            if obs.prepare_ok {
+                                qualified.push("prepare".to_string());
+                            }
+                            (
+                                "observed",
+                                qualified,
+                                observed_evidence(obs.height),
+                                Some(obs.height),
+                                Some(obs.observed_at),
+                            )
+                        }
                         None => ("not-observed", Vec::new(), unclaimed_evidence(), None, None),
                     };
                 AdapterRegistration {
@@ -252,11 +261,41 @@ pub async fn get_capabilities(State(state): State<AppState>) -> impl axum::respo
                     AdapterHealth {
                         height,
                         observed_at: now_unix(),
+                        prepare_ok: false,
                     },
                 );
             }
         }
     }
+
+    // Prepare probe (pilot lane, Gateway #1132): rootstock is the only adapter
+    // with a real EVM prepare round-trip. A bounded, deterministic unsigned
+    // prepare against the live RSK read path qualifies `prepare`; it never
+    // implies signing or settle.
+    if let Some(adapter) = state.multi_chain.get("rootstock") {
+        let adapter = adapter.clone();
+        let prepare_ok = tokio::time::timeout(
+            Duration::from_secs(8),
+            adapter.prepare_unsigned_transaction(json!({
+                "from": "0x0000000000000000000000000000000000000000",
+                "to": "0x0000000000000000000000000000000000000000",
+                "value": "0x0",
+                "data": "0x",
+            })),
+        )
+        .await
+        .map(|r| {
+            r.map(|v| v.get("status").and_then(|s| s.as_str()) == Some("prepared"))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+        if prepare_ok {
+            if let Some(obs) = observations.get_mut("rootstock") {
+                obs.prepare_ok = true;
+            }
+        }
+    }
+
     (
         [(header::CACHE_CONTROL, "no-store")],
         Json(discover_registered_adapters_with_observations(
@@ -394,6 +433,7 @@ mod tests {
             AdapterHealth {
                 height: 9_500_000,
                 observed_at: 1_700_000_000,
+                prepare_ok: false,
             },
         );
         let manifest = discover_registered_adapters_with_observations(
@@ -426,5 +466,28 @@ mod tests {
         assert_eq!(bitvm3.health, "not-observed");
         assert!(bitvm3.qualified_operations.is_empty());
         assert_eq!(bitvm3.observed_height, None);
+    }
+
+    #[test]
+    fn observed_adapter_with_prepare_round_trip_qualifies_prepare() {
+        // Gateway #1132: a bounded prepare round-trip qualifies `prepare` in
+        // addition to `observe`, but never implies signing or settle.
+        let mut observations = HashMap::new();
+        observations.insert(
+            "rootstock".to_string(),
+            AdapterHealth {
+                height: 9_500_000,
+                observed_at: 1_700_000_000,
+                prepare_ok: true,
+            },
+        );
+        let manifest = discover_registered_adapters_with_observations(
+            ["rootstock"].map(String::from),
+            &observations,
+        );
+        let rootstock = &manifest.adapters[0];
+        assert_eq!(rootstock.health, "observed");
+        assert_eq!(rootstock.qualified_operations, ["observe", "prepare"]);
+        assert_eq!(rootstock.production_support, "not-evidenced");
     }
 }
