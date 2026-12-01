@@ -439,6 +439,9 @@ pub fn configure_routes(
     // https://api.conxian-labs.com/v1/agent in production. Multi-tenant keys or
     // Fusion JWTs are accepted; legacy institutional bearer tokens remain valid.
     let managed_routes = Router::new()
+        // Bare discovery root: the path the signup flow advertises. Must resolve
+        // for a freshly signed-up tenant (gateway#2315).
+        .route("/agent", get(crate::capabilities::get_agent_root))
         .route(
             "/agent/capabilities",
             get(crate::capabilities::get_capabilities),
