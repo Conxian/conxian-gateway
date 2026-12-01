@@ -1,6 +1,7 @@
 //! Discovery of registrations in this process, without inferring live support.
+use crate::tenant::TenantContext;
 use crate::AppState;
-use axum::{extract::State, http::header, Json};
+use axum::{extract::State, http::header, Extension, Json};
 use lib_conxian_core::capability::CHAIN_TAXONOMY_VERSION;
 use lib_conxian_core::control_model::{chain_family_for, Chain, ALL_CHAINS};
 use serde::Serialize;
@@ -305,9 +306,62 @@ pub async fn get_capabilities(State(state): State<AppState>) -> impl axum::respo
     )
 }
 
+/// Discovery document served at the bare `/api/v1/agent` root. The signup flow
+/// advertises this path, so it must resolve instead of returning 404
+/// (gateway#2315). Kept pure so the shape is unit-testable.
+fn agent_root_document(tenant_id: &str) -> serde_json::Value {
+    json!({
+        "service": "conxian-gateway",
+        "version": conxian_core::VERSION,
+        "tenant": tenant_id,
+        "endpoints": {
+            "capabilities": "/api/v1/agent/capabilities",
+            "chains": "/api/v1/agent/chains",
+            "settle": "/api/v1/agent/settle",
+            "propose": "/api/v1/agent/propose",
+            "verify": "/api/v1/agent/verify",
+        }
+    })
+}
+
+/// Bare `/api/v1/agent` root for an authenticated managed tenant. Mounted behind
+/// `managed_auth_middleware`, so the tenant id comes from the verified key rather
+/// than the untrusted `?tenant=` query string.
+pub async fn get_agent_root(
+    Extension(ctx): Extension<TenantContext>,
+) -> impl axum::response::IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(agent_root_document(&ctx.tenant_id)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_root_document_names_tenant_and_subresources() {
+        let doc = agent_root_document("t_abc");
+        assert_eq!(doc["tenant"], "t_abc");
+        assert_eq!(doc["service"], "conxian-gateway");
+        for path in [
+            "/api/v1/agent/capabilities",
+            "/api/v1/agent/chains",
+            "/api/v1/agent/settle",
+            "/api/v1/agent/propose",
+            "/api/v1/agent/verify",
+        ] {
+            assert!(
+                doc["endpoints"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|v| v == path),
+                "endpoints must link {path}"
+            );
+        }
+    }
 
     #[test]
     fn discovery_is_sorted_deduplicated_and_never_infers_qualification() {
