@@ -516,8 +516,8 @@ impl Config {
         let network = Network::from_env();
         let liquid_rpc_url =
             env::var("LIQUID_RPC_URL").unwrap_or_else(|_| "http://localhost:18843".to_string());
-        let rootstock_rpc_url =
-            env::var("ROOTSTOCK_RPC_URL").unwrap_or_else(|_| "http://localhost:4444".to_string());
+        let rootstock_rpc_url = env::var("ROOTSTOCK_RPC_URL")
+            .unwrap_or_else(|_| "https://public-node.rsk.co".to_string());
         let babylon_api_url = env::var("BABYLON_API_URL").ok().and_then(|value| {
             let value = value.trim().to_string();
             if value.is_empty() {
