@@ -923,11 +923,72 @@ impl ZkcVerifier {
         Ok(())
     }
 
-    pub fn verify_bitvm2_settlement(
+    /// Proposal-only settlement (Gateway #1116): validate the job card and build
+    /// a settlement proposal envelope. The BitVM attestation is recorded in the
+    /// identifiers but is NOT cryptographically verified here — the gateway does
+    /// not settle or assert BitVM2 finality.
+    pub fn propose_job_card_settlement(
         &self,
-        _payload: &JobCardSettlementRequest,
-    ) -> ConxianResult<String> {
-        Err(ConxianError::VerifierUnavailable)
+        request: &JobCardSettlementRequest,
+    ) -> ConxianResult<SettlementEnvelope> {
+        let intent = &request.job_card.work_intent;
+
+        if intent.sender_address.trim().is_empty() {
+            return Err(ConxianError::Compliance(
+                "job_card sender_address is empty".into(),
+            ));
+        }
+        if intent.receiver_address.trim().is_empty() {
+            return Err(ConxianError::Compliance(
+                "job_card receiver_address is empty".into(),
+            ));
+        }
+        if intent.amount_sbtc == 0 {
+            return Err(ConxianError::Compliance(
+                "job_card amount_sbtc must be positive".into(),
+            ));
+        }
+
+        let raw_payload_hash: String = {
+            let bytes = serde_json::to_vec(request)
+                .map_err(|e| ConxianError::Internal(format!("job_card encode failed: {e}")))?;
+            Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        Ok(SettlementEnvelope {
+            version: "1.0".to_string(),
+            payload: NormalizedSettlement {
+                source: SettlementSource::Bitvm,
+                transaction_id: request.bitvm_attestation.commitment_hash.clone(),
+                amount_minor: intent.amount_sbtc,
+                amount_scale: 8,
+                currency: "sBTC".to_string(),
+                sender: intent.sender_address.clone(),
+                receiver: intent.receiver_address.clone(),
+                timestamp: now,
+                status: SettlementStatus::Ingested,
+                rail: None,
+                finality: SettlementFinality::Unknown,
+                settled_at: None,
+                identifiers: SettlementIdentifiers {
+                    settlement_reference: Some(request.bitvm_attestation.commitment_hash.clone()),
+                    settlement_amount: intent.amount_sbtc.to_string(),
+                    settlement_currency: "sBTC".to_string(),
+                    settlement_date: String::new(),
+                    ..Default::default()
+                },
+                raw_payload_hash,
+                industrial_intent: Default::default(),
+            },
+        })
     }
 
     pub fn verify_offline_receipt(&self, _receipt: &OfflineReceipt) -> ConxianResult<bool> {
@@ -1073,6 +1134,67 @@ mod zkc_tests {
     use super::*;
     use conxian_core::SchnorrAttestation;
     use secp256k1::Keypair;
+
+    fn valid_job_card_request() -> JobCardSettlementRequest {
+        JobCardSettlementRequest {
+            job_card: ConxianJobCard {
+                context: "https://conxian.org/ns/job-card/v2".to_string(),
+                r#type: "PaymentJob".to_string(),
+                work_intent: conxian_core::WorkIntent {
+                    sender_address: "tb1qsender".to_string(),
+                    receiver_address: "tb1qreceiver".to_string(),
+                    amount_sbtc: 1_000_000,
+                    town_name: None,
+                    country_code: None,
+                },
+            },
+            bitvm_attestation: BitVmAttestation {
+                prover_id: "prover-1".to_string(),
+                commitment_hash: "deadbeef".to_string(),
+                state_root: "root".to_string(),
+                proof_hash: String::new(),
+                verifier_address: String::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn propose_job_card_returns_bitvm_envelope() {
+        let verifier = ZkcVerifier::new();
+        let envelope = verifier
+            .propose_job_card_settlement(&valid_job_card_request())
+            .expect("valid job card should produce a proposal envelope");
+        assert_eq!(envelope.payload.source, SettlementSource::Bitvm);
+        assert_eq!(envelope.payload.amount_minor, 1_000_000);
+        assert_eq!(envelope.payload.sender, "tb1qsender");
+        assert_eq!(envelope.payload.receiver, "tb1qreceiver");
+        assert_eq!(envelope.payload.currency, "sBTC");
+        assert_eq!(envelope.payload.status, SettlementStatus::Ingested);
+        assert_eq!(envelope.payload.finality, SettlementFinality::Unknown);
+        assert!(!envelope.payload.raw_payload_hash.is_empty());
+    }
+
+    #[test]
+    fn propose_job_card_rejects_empty_sender() {
+        let verifier = ZkcVerifier::new();
+        let mut req = valid_job_card_request();
+        req.job_card.work_intent.sender_address = "  ".to_string();
+        let err = verifier
+            .propose_job_card_settlement(&req)
+            .expect_err("empty sender must be rejected");
+        assert!(err.to_string().contains("sender_address"));
+    }
+
+    #[test]
+    fn propose_job_card_rejects_zero_amount() {
+        let verifier = ZkcVerifier::new();
+        let mut req = valid_job_card_request();
+        req.job_card.work_intent.amount_sbtc = 0;
+        let err = verifier
+            .propose_job_card_settlement(&req)
+            .expect_err("zero amount must be rejected");
+        assert!(err.to_string().contains("amount_sbtc"));
+    }
 
     #[test]
     fn test_verify_schnorr_attestation_success() {
