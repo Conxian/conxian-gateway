@@ -225,7 +225,7 @@ fn openapi_document() -> Value {
                 "get": {
                     "operationId": "capabilitiesManifest",
                     "summary": "Versioned runtime capability manifest (public)",
-                    "description": "Registered capability/adapter set bound to the Core chain taxonomy version, with per-adapter operation classes (observe/route/prepare/delegated_execute/unavailable). Advertises registration only; it does not assert health or production support.",
+                    "description": "Registered capability/adapter set bound to the Core chain taxonomy version, with per-adapter operation classes (observe/route/prepare/delegated_execute/unavailable). Live health is observed where a chain RPC answers a bounded height probe (qualifies `observe` only); it never asserts production support.",
                     "security": [],
                     "responses": { "200": { "description": "Capability manifest." } }
                 }

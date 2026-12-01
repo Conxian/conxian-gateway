@@ -4,11 +4,22 @@ use axum::{extract::State, http::header, Json};
 use lib_conxian_core::capability::CHAIN_TAXONOMY_VERSION;
 use lib_conxian_core::control_model::{chain_family_for, Chain, ALL_CHAINS};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Capability ids that are always mounted regardless of the runtime chain map.
 /// `dlc` is the settlement-rail capability served at `POST /api/v1/dlc/cet`.
 const ALWAYS_ON_CAPABILITIES: &[&str] = &["dlc"];
+
+/// A live health observation for one adapter: the chain answered a bounded
+/// `get_latest_height` probe with a positive height. This is real, observed
+/// health (not inferred from registration); it qualifies only the `observe`
+/// operation and never implies production support (Gateway #1117).
+#[derive(Debug, Clone, Serialize)]
+pub struct AdapterHealth {
+    pub height: u64,
+    pub observed_at: i64,
+}
 
 /// Structural evidence for one advertised capability. Every field is
 /// `not_evidenced` unless a producer has recorded independent evidence; the
@@ -41,6 +52,10 @@ pub struct AdapterRegistration {
     /// Settlement finality class of the bound chain, when one exists. A chain
     /// with no taxonomy binding carries no finality claim.
     pub finality: Option<String>,
+    /// Live-observed chain height, when a bounded health probe succeeded.
+    pub observed_height: Option<u64>,
+    /// Unix timestamp of the most recent successful health observation.
+    pub observed_at: Option<i64>,
     /// Structural evidence; never a live-support or custody claim.
     pub evidence: CapabilityEvidence,
     /// This gateway surface never takes custody of user funds.
@@ -115,8 +130,40 @@ fn unclaimed_evidence() -> CapabilityEvidence {
     }
 }
 
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+/// Evidence recorded by a live health probe: the chain API, implementation and
+/// integration are observed working, but independent review and production
+/// support remain unclaimed.
+fn observed_evidence(height: u64) -> CapabilityEvidence {
+    CapabilityEvidence {
+        api: "evidenced",
+        implementation: "evidenced",
+        integration: "evidenced",
+        independent_review: "not_evidenced",
+        production_support: "not_evidenced",
+        references: vec![format!("observed height {height} via chain RPC")],
+    }
+}
+
 pub fn discover_registered_adapters(
     ids: impl IntoIterator<Item = String>,
+) -> AdapterDiscoveryManifest {
+    discover_registered_adapters_with_observations(ids, &HashMap::new())
+}
+
+/// The registration manifest with live health observations folded in. An adapter
+/// is `observed` only when a bounded `get_latest_height` probe returned a
+/// positive height; it qualifies `observe` and records API/implementation/
+/// integration evidence, but never production support (Gateway #1117).
+pub fn discover_registered_adapters_with_observations(
+    ids: impl IntoIterator<Item = String>,
+    observations: &HashMap<String, AdapterHealth>,
 ) -> AdapterDiscoveryManifest {
     AdapterDiscoveryManifest {
         schema_version: 1,
@@ -134,12 +181,24 @@ pub fn discover_registered_adapters(
             .into_iter()
             .map(|adapter_id| {
                 let (operation_classes, chain, family) = classify(&adapter_id);
+                let observed = observations.get(&adapter_id);
+                let (health, qualified_operations, evidence, observed_height, observed_at) =
+                    match observed {
+                        Some(obs) => (
+                            "observed",
+                            vec!["observe".to_string()],
+                            observed_evidence(obs.height),
+                            Some(obs.height),
+                            Some(obs.observed_at),
+                        ),
+                        None => ("not-observed", Vec::new(), unclaimed_evidence(), None, None),
+                    };
                 AdapterRegistration {
                     adapter_id,
                     runtime_state: "registered",
-                    health: "not-observed",
+                    health,
                     production_support: "not-evidenced",
-                    qualified_operations: Vec::new(),
+                    qualified_operations,
                     operation_classes,
                     chain,
                     family,
@@ -147,7 +206,9 @@ pub fn discover_registered_adapters(
                     // yet; the manifest reports the absence explicitly instead of
                     // inferring one from the chain family (Gateway #526).
                     finality: None,
-                    evidence: unclaimed_evidence(),
+                    observed_height,
+                    observed_at,
+                    evidence,
                     no_custody: true,
                 }
             })
@@ -168,16 +229,40 @@ pub fn advertised_capability_ids(
 }
 
 pub async fn get_capabilities(State(state): State<AppState>) -> impl axum::response::IntoResponse {
-    // The manifest advertises the registered capability/adapter set. Chain
-    // adapters come from the runtime map; `dlc` is a settlement-rail capability
-    // (the adaptor-signature CET path served at `POST /api/v1/dlc/cet`), which
-    // is always mounted. It is advertised as a capability id so a consumer can
-    // gate on it without inferring production support.
+    // Observe each registered adapter's live height in parallel, bounded by a
+    // short timeout. Only a positive height counts (an adapter's own "RPC
+    // unreachable" fallback returns 0). The observation qualifies `observe`
+    // only; it never infers production support (Gateway #1117).
+    let mut probes = tokio::task::JoinSet::new();
+    for (id, adapter) in state.multi_chain.iter() {
+        let id = id.clone();
+        let adapter = adapter.clone();
+        probes.spawn(async move {
+            let result =
+                tokio::time::timeout(Duration::from_secs(8), adapter.get_latest_height()).await;
+            (id, result)
+        });
+    }
+    let mut observations = HashMap::new();
+    while let Some(joined) = probes.join_next().await {
+        if let Ok((id, Ok(Ok(height)))) = joined {
+            if height > 0 {
+                observations.insert(
+                    id,
+                    AdapterHealth {
+                        height,
+                        observed_at: now_unix(),
+                    },
+                );
+            }
+        }
+    }
     (
         [(header::CACHE_CONTROL, "no-store")],
-        Json(discover_registered_adapters(advertised_capability_ids(
-            state.multi_chain.keys().cloned(),
-        ))),
+        Json(discover_registered_adapters_with_observations(
+            advertised_capability_ids(state.multi_chain.keys().cloned()),
+            &observations,
+        )),
     )
 }
 
@@ -296,5 +381,50 @@ mod tests {
         assert!(citrea.family.is_some());
         // No producer binds finality yet; absence is explicit, not inferred.
         assert!(citrea.finality.is_none());
+    }
+
+    #[test]
+    fn observed_adapter_qualifies_observe_but_never_production_support() {
+        // Gateway #1117: a live health observation qualifies `observe` and
+        // records API/implementation/integration evidence, but production
+        // support and independent review stay unclaimed.
+        let mut observations = HashMap::new();
+        observations.insert(
+            "rootstock".to_string(),
+            AdapterHealth {
+                height: 9_500_000,
+                observed_at: 1_700_000_000,
+            },
+        );
+        let manifest = discover_registered_adapters_with_observations(
+            ["rootstock", "bitvm3"].map(String::from),
+            &observations,
+        );
+        let rootstock = manifest
+            .adapters
+            .iter()
+            .find(|a| a.adapter_id == "rootstock")
+            .expect("rootstock present");
+        assert_eq!(rootstock.health, "observed");
+        assert_eq!(rootstock.qualified_operations, ["observe"]);
+        assert_eq!(rootstock.observed_height, Some(9_500_000));
+        assert_eq!(rootstock.observed_at, Some(1_700_000_000));
+        assert_eq!(rootstock.evidence.api, "evidenced");
+        assert_eq!(rootstock.evidence.implementation, "evidenced");
+        assert_eq!(rootstock.evidence.integration, "evidenced");
+        assert_eq!(rootstock.evidence.independent_review, "not_evidenced");
+        assert_eq!(rootstock.evidence.production_support, "not_evidenced");
+        // Observe is not production support.
+        assert_eq!(rootstock.production_support, "not-evidenced");
+
+        // An unobserved adapter stays registered-only.
+        let bitvm3 = manifest
+            .adapters
+            .iter()
+            .find(|a| a.adapter_id == "bitvm3")
+            .expect("bitvm3 present");
+        assert_eq!(bitvm3.health, "not-observed");
+        assert!(bitvm3.qualified_operations.is_empty());
+        assert_eq!(bitvm3.observed_height, None);
     }
 }
