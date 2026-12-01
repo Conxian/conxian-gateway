@@ -59,25 +59,33 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n "${ONBOARDING_TOKEN}" ]] || { echo "error: ONBOARDING_TOKEN is not configured" >&2; exit 1; }
-          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" ONBOARDING_TOKEN="${ONBOARDING_TOKEN}" bash -s <<'REMOTE'
-          set -euo pipefail
-          ENV_FILE=/etc/conxian-gateway.env
-          [[ -f "${ENV_FILE}" ]] || { echo "error: ${ENV_FILE} missing" >&2; exit 1; }
-          set_env() {
-            local k="$1" v="$2"
-            if grep -qE "^${k}=" "${ENV_FILE}"; then
-              sed -i "s#^${k}=.*#${k}=${v}#" "${ENV_FILE}"
-            else
-              printf '%s=%s\n' "${k}" "${v}" >> "${ENV_FILE}"
-            fi
-          }
-          set_env ONBOARDING_TOKEN "${ONBOARDING_TOKEN}"
-          set_env SELF_SERVE_SIGNUP_ENABLED true
-          set_env SELF_SERVE_MAX_TENANTS 1000
-          systemctl daemon-reload
-          systemctl restart conxian-gateway
-          systemctl is-active conxian-gateway
+          # Stream the secret over stdin (never in ssh argv). The remote wrapper
+          # reads the first stdin line back into the environment, then runs the
+          # quoted heredoc body unchanged. This keeps the token out of the
+          # runner process arguments entirely.
+          {
+            printf '%s\n' "${ONBOARDING_TOKEN}"
+            cat <<'REMOTE'
+            set -euo pipefail
+            ENV_FILE=/etc/conxian-gateway.env
+            [[ -f "${ENV_FILE}" ]] || { echo "error: ${ENV_FILE} missing" >&2; exit 1; }
+            [[ -n "${ONBOARDING_TOKEN}" ]] || { echo "error: ONBOARDING_TOKEN missing from stream" >&2; exit 1; }
+            set_env() {
+              local k="$1" v="$2"
+              if grep -qE "^${k}=" "${ENV_FILE}"; then
+                sed -i "s#^${k}=.*#${k}=${v}#" "${ENV_FILE}"
+              else
+                printf '%s=%s\n' "${k}" "${v}" >> "${ENV_FILE}"
+              fi
+            }
+            set_env ONBOARDING_TOKEN "${ONBOARDING_TOKEN}"
+            set_env SELF_SERVE_SIGNUP_ENABLED true
+            set_env SELF_SERVE_MAX_TENANTS 1000
+            systemctl daemon-reload
+            systemctl restart conxian-gateway
+            systemctl is-active conxian-gateway
           REMOTE
+          } | ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" 'IFS= read -r ONBOARDING_TOKEN; export ONBOARDING_TOKEN; exec bash -s'
 
       - name: Smoke-check the public surface
         run: |
