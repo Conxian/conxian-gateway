@@ -196,6 +196,17 @@ pub async fn x402_filter(
                     if let Ok(value) = HeaderValue::from_str(&pr) {
                         headers.insert(HeaderName::from_static(PAYMENT_REQUIRED_HEADER), value);
                     }
+                    // L402 conformance (Lightning-native): also advertise the
+                    // server-issued invoice via `WWW-Authenticate: L402` so a
+                    // standard L402 client can pay without the custom body. The
+                    // opaque challenge id stands in for the macaroon.
+                    let l402 = format!(
+                        "L402 macaroon=\"{}\", invoice=\"{}\"",
+                        issued.challenge, issued.bolt11
+                    );
+                    if let Ok(value) = HeaderValue::from_str(&l402) {
+                        headers.insert(axum::http::header::WWW_AUTHENTICATE, value);
+                    }
                     Ok((
                         StatusCode::PAYMENT_REQUIRED,
                         headers,
