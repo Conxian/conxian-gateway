@@ -7,7 +7,7 @@ never an unowned duplicate.
 | | Managed | Sovereign |
 |---|---|---|
 | Who operates it | Conxian-Labs | The client (self-managed), or Conxian-Labs under a managed-deployment contract (on-site, cloud, co-located) |
-| Provisioned by | DigitalOcean droplet `conxian-gateway-node` (`161.35.222.194`, systemd `conxian-gateway`), shipped by `scripts/deploy-sovereign.sh` | `conxian-cli init` / `docker compose up` from the client's own host, or the operator script `scripts/deploy-sovereign.sh` |
+| Provisioned by | DigitalOcean droplet `conxian-gateway-node` (`165.22.87.84`, systemd `conxian-gateway`), shipped by `scripts/deploy-sovereign.sh` | `conxian-cli init` / `docker compose up` from the client's own host, or the operator script `scripts/deploy-sovereign.sh` |
 | Public host | `api.conxian-labs.com` and `gateway.conxian.org` (Cloudflare Worker `conxian-proxy` → droplet `:3000`) | The client's own hostname; the org reference instance is reachable only on its private `:3000` |
 | TLS / WAF | Cloudflare (proxied); the Worker → origin hop is HTTP on `:3000` | Client's perimeter |
 | Secrets | Droplet `/etc/conxian-gateway.env` | Client-held (`EnvironmentFile`, KMS/HSM) |
@@ -22,7 +22,7 @@ never an unowned duplicate.
 
 The org reference instances:
 
-- **Managed** — DigitalOcean droplet `conxian-gateway-node` (`161.35.222.194`,
+- **Managed** — DigitalOcean droplet `conxian-gateway-node` (`165.22.87.84`,
   systemd `conxian-gateway`, `:3000`) behind the Cloudflare Worker
   `conxian-proxy`, serving `https://api.conxian-labs.com` and
   `https://gateway.conxian.org`. Promoted from the sovereign reference on
@@ -44,7 +44,7 @@ that no deployment-mode record claims.
 
 ```bash
 # Build from the released source, ship, restart (see scripts/deploy-sovereign.sh)
-scripts/deploy-sovereign.sh --host 161.35.222.194 --ref origin/main
+scripts/deploy-sovereign.sh --host 165.22.87.84 --ref origin/main
 ```
 
 The droplet runs the bare binary under systemd:

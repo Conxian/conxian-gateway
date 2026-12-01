@@ -3,7 +3,7 @@ name: Deploy Gateway
 # Continuous delivery for the MANAGED gateway.
 #
 # The runtime origin is the DigitalOcean droplet `conxian-gateway-node`
-# (`161.35.222.194:3000`) behind the Cloudflare Worker `conxian-proxy`; see
+# (`165.22.87.84:3000`) behind the Cloudflare Worker `conxian-proxy`; see
 # docs/DEPLOY_MODES.md. The binary is shipped with scripts/deploy-sovereign.sh.
 #
 # The legacy Render deploy trigger is kept behind the `RENDER_DEPLOY_ENABLED`
