@@ -293,9 +293,15 @@ fn x402_settlement_error(
 /// Read the opaque challenge id the client returns after paying. The client
 /// never supplies an invoice: only this id, which the server looks up in its own
 /// issued-challenge record.
+///
+/// Accepted on both the legacy `payment-required` aliases and the standard x402
+/// v2 client-side `payment-signature` header, so a conformant x402/a2a-x402
+/// client can return the server-issued challenge through the standard header
+/// instead of the custom one.
 fn read_challenge_header(headers: &HeaderMap) -> Option<String> {
     PAYMENT_REQUIRED_ALIASES
         .iter()
+        .chain(PAYMENT_SIGNATURE_ALIASES)
         .find_map(|h| headers.get(*h))
         .and_then(|val| val.to_str().ok())
         .map(str::trim)
@@ -562,6 +568,23 @@ mod tests {
         assert_eq!(v["challenge"], "challenge-id");
         assert_eq!(v["invoice"], "lnbc-invoice");
         assert_eq!(v["resource"], "/settle");
+    }
+
+    #[test]
+    fn read_challenge_header_accepts_payment_signature_alias() {
+        let mut legacy = HeaderMap::new();
+        legacy.insert("payment-required", "challenge-456".parse().unwrap());
+        assert_eq!(
+            read_challenge_header(&legacy).as_deref(),
+            Some("challenge-456")
+        );
+
+        let mut std = HeaderMap::new();
+        std.insert("payment-signature", "challenge-123".parse().unwrap());
+        assert_eq!(
+            read_challenge_header(&std).as_deref(),
+            Some("challenge-123")
+        );
     }
 
     #[test]
