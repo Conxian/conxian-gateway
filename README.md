@@ -32,7 +32,7 @@ Institutional-grade middleware bridging Bitcoin and Stacks state logic with ente
 [![Status](https://img.shields.io/badge/Status-v0.1.5-orange.svg)](#status)
 
 ## Purpose
-The Conxian Gateway provides a single API layer for indexing, verifying, and orchestrating settlement workflows across multiple Bitcoin layers. It simplifies the integration path for institutions and fintechs by providing mathematically verifiable state proofs and non-custodial signing interfaces.
+The Conxian Gateway provides a single API layer for observing, preparing, and routing across multiple Bitcoin layers. Live today: adapter health and unsigned-transaction preparation (Rootstock and Citrea), NWC relay, and RWA revenue verification. Settlement is **fail-closed and not yet available** — the BitVM2 settlement verifier is unconfigured and returns `VerifierUnavailable` (see [#1116](https://github.com/Conxian/conxian-gateway/issues/1116)). The gateway is non-custodial and holds no signing key material.
 
 ## Status
 **Runtime implementation and deployment qualification are separate.** This repository contains Bitcoin and Stacks state-tracking runtime code (v0.1.5). Hosted deployment, provider connectivity and operation-specific production acceptance require current receipts under [#466](https://github.com/Conxian/conxian-gateway/issues/466); source, CI and a historical secret inventory do not establish those states. See [runtime initialization](docs/RUNTIME_INITIALIZATION.md) for the current minimum lane and its remaining deployment gates.
