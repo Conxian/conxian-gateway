@@ -1480,7 +1480,7 @@ async fn test_sync_erp_ledger_odata() {
 }
 
 #[tokio::test]
-async fn test_settle_job_card_bitvm2_fails_closed_without_verifier() {
+async fn test_settle_job_card_produces_proposal() {
     let state = Arc::new(RwLock::new(GatewayState::default()));
     let app = setup_app(state);
     let challenge = x402_obtain_challenge(&app, "/api/v1/settle").await;
@@ -1501,15 +1501,14 @@ async fn test_settle_job_card_bitvm2_fails_closed_without_verifier() {
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(response.status(), StatusCode::OK);
     let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-    assert_eq!(body["chain"], "bitvm");
-    assert_eq!(body["status"], "unsupported");
-    assert_eq!(body["code"], "verifier_unavailable");
-    assert_eq!(body["authoritative"], false);
+    assert_eq!(body["status"], "proposed");
+    assert!(body["proposal_id"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(body["state"], "PROPOSED");
+    assert!(body["created_at"].is_u64());
     assert!(body.get("txid").is_none());
-    assert!(!body.to_string().contains("success"));
 }
 
 #[tokio::test]
@@ -1950,11 +1949,12 @@ async fn issue_and_pay(settled: bool, amount_sats: Option<u64>) -> (StatusCode, 
 
 #[tokio::test]
 async fn test_x402_settled_server_issued_challenge_is_served() {
-    // A settled server-issued challenge passes the payment gate. The handler
-    // itself fails closed (501, no verifier), which proves the request reached
-    // it rather than being blocked at the gate.
-    let (status, _) = issue_and_pay(true, Some(1000)).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    // A settled server-issued challenge passes the payment gate and the handler
+    // produces a settlement proposal (200), which proves the request reached it
+    // rather than being blocked at the gate.
+    let (status, body) = issue_and_pay(true, Some(1000)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "proposed");
 }
 
 #[tokio::test]
