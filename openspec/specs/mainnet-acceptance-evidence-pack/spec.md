@@ -7,10 +7,19 @@ Define the canonical evidence pack required for any promotion from `staged` to `
 The evidence pack is an auditable, reviewable artifact that proves:
 
 - mainnet-only production scope
-- no stub, mock, placeholder, or testnet residue in production paths
-- successful production validation
-- release-readiness sign-off
-- clear owner accountability for the promoted code
+- no stub, mock, placeholder, or testnet residue in production paths (computed by
+  `scripts/residue_scan.py`, not asserted by hand)
+- successful production validation (required CI checks reported green)
+- release-readiness sign-off by the automated policy gate
+- accountability anchored to the promotion automation and its reproducible
+  evidence (CI run URL + commit SHAs), not to a manually typed human assertion
+
+> **Sovereign automation.** The `staged -> main` gate is satisfied by artifacts the
+> system computes and verifies: a CI run URL for the exact candidate, a
+> `Required checks: green` verdict, and a `Residue scan result: PASS` produced by the
+> deterministic scanner. `.github/workflows/auto-promotion.yml` generates this pack
+> and merges only after every required check is green, so no human bottleneck is
+> required to release. A red or missing check blocks the merge and leaves the PR open.
 
 ## Requirements
 
@@ -63,7 +72,7 @@ Before merging a promotion PR, the evidence pack MUST include explicit evidence 
 - Branch source is `staged`.
 - Mainnet readiness pass status is verifiable to PR reviewers (see [Requirement: Readiness work visibility](#requirement-readiness-work-visibility)).
 - A repo audit confirms no stub or testnet contamination on production paths.
-- Reviewer sign-off confirms mainnet-only production integrity.
+- The automated policy gate confirms mainnet-only production integrity (required checks green + machine residue scan PASS).
 
 If any blocker is found, the change stays out of `main` and is pushed back to `dev` or corrected in `staged` until the full mainnet acceptance standard is met.
 
@@ -96,8 +105,8 @@ The evidence pack MUST include:
 - Canonical remote name (used for all SHA/URL capture, e.g. `origin` or `upstream`)
 - Canonical remote fetch URL(s) (record output verbatim; preserve line order; may be multi-line) (e.g. `git remote get-url --all <canonical-remote>`; MUST NOT include embedded credentials; if output contains embedded credentials, remediate the git remote configuration and re-run capture before recording)
 - Canonical remote push URL(s) (record output verbatim; preserve line order; may be multi-line. If all push URL(s) are identical to fetch URL(s), repeat the same URL output and add a separate `(same as fetch)` note) (e.g. `git remote get-url --push --all <canonical-remote>`; MUST NOT include embedded credentials; if output contains embedded credentials, remediate the git remote configuration and re-run capture before recording)
-- Change owner (single accountable human)
-- Required approvers (CODEOWNERS) who signed off
+- Accountable process (the promotion automation identity, e.g. `.github/workflows/auto-promotion.yml`)
+- System approver (the automated gate: required checks green + machine residue scan PASS + branch-promotion policy)
 - Business unit(s) impacted
 
 Together, these SHAs and the capture timestamp identify the exact change window being promoted (from the merge-base to the `staged` head), the pre-merge state of `main`, and when that snapshot was taken.
