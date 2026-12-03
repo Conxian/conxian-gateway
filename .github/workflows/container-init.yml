@@ -3,7 +3,7 @@ name: Container initialization
 on:
   pull_request:
     branches: [dev, staged, main]
-    paths: [Dockerfile, .dockerignore, render.yaml, 'cmd/**', 'internal/**', 'pkg/**', Cargo.toml, Cargo.lock, 'scripts/container_init_smoke.py', 'scripts/startup_secret_preflight.py', 'scripts/test_startup_secret_preflight.py', 'scripts/verify_required_secrets.py', 'tests/test_verify_required_secrets.py', '.github/workflows/container-init.yml']
+    paths: [Dockerfile, .dockerignore, render.yaml, 'cmd/**', 'internal/**', 'pkg/**', Cargo.toml, Cargo.lock, 'scripts/container_init_smoke.py', 'scripts/startup_secret_preflight.py', 'scripts/test_startup_secret_preflight.py', 'scripts/verify_required_secrets.py', 'tests/test_verify_required_secrets.py', 'scripts/emit_deployment_manifest.py', 'scripts/test_emit_deployment_manifest.py', '.github/workflows/container-init.yml']
   workflow_dispatch:
 
 permissions:
@@ -19,6 +19,8 @@ jobs:
           persist-credentials: false
       - name: Verify redacted startup preflight
         run: python3 -m unittest discover -s scripts -p test_startup_secret_preflight.py
+      - name: Verify the deployment manifest emitter
+        run: python3 -m unittest discover -s scripts -p test_emit_deployment_manifest.py
       - name: Verify conditional deploy declaration guard
         run: |
           python3 -m unittest discover -s tests -p test_verify_required_secrets.py

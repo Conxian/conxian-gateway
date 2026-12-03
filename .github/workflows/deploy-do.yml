@@ -21,7 +21,9 @@ on:
         default: ''
 
 permissions:
-  contents: read
+  # `contents: write` is only for publishing the deployment manifest to the
+  # `deployment-manifests` branch below. The deploy itself needs no write access.
+  contents: write
 
 concurrency:
   group: deploy-do
@@ -117,3 +119,55 @@ jobs:
           if grep -qi 'unreachable\|not configured' <<<"${body}"; then
             echo "::warning::subscriptions still fail closed: ${body}"
           fi
+
+      # The manifest records a checksum of the artifact. That digest is only meaningful if the
+      # installed file is byte-identical to it, so compare the two rather than assume scp
+      # preserved the bytes.
+      - name: Confirm the installed binary matches the built artifact
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          built=$(sha256sum target/release/gateway | cut -d' ' -f1)
+          installed=$(ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" 'sha256sum /usr/local/bin/conxian-gateway | cut -d" " -f1')
+          echo "built=${built}"
+          echo "installed=${installed}"
+          if [[ "${built}" != "${installed}" ]]; then
+            echo "error: the installed binary differs from the artifact that would be recorded" >&2
+            exit 1
+          fi
+
+      # The contract spine expects a manifest and a verification result per deploy
+      # (business#2392). Both are emitted from facts this job already established: the SHA it
+      # installed, the binary it installed, and the two health checks that gated this step.
+      # Reaching here means they passed, so the recorded outcome is not an assumption.
+      - name: Emit the deployment manifest and verification result
+        run: |
+          set -euo pipefail
+          python3 scripts/emit_deployment_manifest.py \
+            --repo "${GITHUB_REPOSITORY}" \
+            --commit-sha "${GITHUB_SHA}" \
+            --artifact target/release/gateway \
+            --artifact-reference "${REMOTE_BIN}" \
+            --check "local-health=passed" \
+            --check "public-health=passed" \
+            --evidence-uri "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --out-dir "${RUNNER_TEMP}/manifests"
+
+      # Publishing to a branch of this public repository is what lets the consumer read the
+      # record anonymously: `conxian-business` fetches it over HTTPS and holds no credential
+      # for this repository. The branch carries generated manifests only, and each deploy
+      # replaces the previous record, so the force-push preserves no history worth keeping.
+      - name: Publish the manifest to the deployment-manifests branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan deployment-manifests-publish
+          git rm -rf . --quiet
+          mkdir -p manifests
+          cp "${RUNNER_TEMP}"/manifests/*.json manifests/
+          git add manifests
+          git commit --quiet -m "deployment manifest: gateway ${GITHUB_SHA}"
+          git push --force origin HEAD:deployment-manifests
