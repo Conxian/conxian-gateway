@@ -6,15 +6,18 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   dependency-review:
-    name: Dependency Review
-    runs-on: ubuntu-latest
-    steps:
-      # Single definition of the estate policy: fail on high severity and deny
-      # GPL-2.0, GPL-3.0, LGPL-2.1, LGPL-3.0, AGPL-3.0. Previously this file
-      # pinned a revision of the shared workflow from before the denylist
-      # existed, so it reviewed severity only and never checked a licence.
-      - name: Estate dependency and licence review
-        uses: Conxian/.github/actions/dependency-review@b4a2fac440b72fb9c20861df7489e937a9b47326 # main
+    # This job calls the shared workflow rather than the shared action directly, and
+    # that is deliberate. The required status check on main, staged and dev is the
+    # context `dependency-review / dependency-review`, which only a reusable-workflow
+    # call produces. A direct action step renames it to `Dependency Review`, and the
+    # ruleset cannot be updated with this token (403), so every promotion would wait
+    # forever for a check that never reports.
+    #
+    # The policy still has one definition: the shared workflow is a thin wrapper around
+    # Conxian/.github/actions/dependency-review, so both consumption styles enforce the
+    # same licence set.
+    uses: Conxian/.github/.github/workflows/dependency-review.yml@7d0518da6d26dbe0d4fd96f4b2ea3f4ace3eb29c # main
