@@ -89,6 +89,14 @@ jobs:
           scp -i ~/.ssh/id_deploy target/release/gateway "${USER}@${HOST}:/tmp/conxian-gateway.new"
           ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" bash -s -- "${SHA}" <<'REMOTE'
           set -euo pipefail
+          # Keep the previous binary and the SHA it came from, so rollback.yml has
+          # something real to restore rather than a rebuild of an older commit.
+          if [ -f /usr/local/bin/conxian-gateway ]; then
+            cp -f /usr/local/bin/conxian-gateway /usr/local/bin/conxian-gateway.prev
+            if [ -f /etc/conxian-gateway.deployed-sha ]; then
+              cp -f /etc/conxian-gateway.deployed-sha /etc/conxian-gateway.prev-sha
+            fi
+          fi
           install -m 0755 /tmp/conxian-gateway.new /usr/local/bin/conxian-gateway
           rm -f /tmp/conxian-gateway.new
           echo "$1" > /etc/conxian-gateway.deployed-sha
