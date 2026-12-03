@@ -60,6 +60,14 @@ jobs:
       - name: Build the release binary
         run: cargo build --release --locked --bin gateway
 
+      - name: Read the workspace version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 -A5 '^\[workspace\.package\]' Cargo.toml | sed -n 's/^version *= *"\(.*\)"/\1/p')
+          if [ -z "${version}" ]; then echo "::error::no version in Cargo.toml"; exit 1; fi
+          echo "value=${version}" >> "${GITHUB_OUTPUT}"
+
       - name: Install SSH key
         env:
           KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
@@ -143,17 +151,21 @@ jobs:
       # installed, the binary it installed, and the two health checks that gated this step.
       # Reaching here means they passed, so the recorded outcome is not an assumption.
       - name: Emit the deployment manifest and verification result
-        run: |
-          set -euo pipefail
-          python3 scripts/emit_deployment_manifest.py \
-            --repo "${GITHUB_REPOSITORY}" \
-            --commit-sha "${GITHUB_SHA}" \
-            --artifact target/release/gateway \
-            --artifact-reference "${REMOTE_BIN}" \
-            --check "local-health=passed" \
-            --check "public-health=passed" \
-            --evidence-uri "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
-            --out-dir "${RUNNER_TEMP}/manifests"
+        uses: Conxian/.github/actions/emit-deployment-manifest@25214fcf4f1b09b056fda5b840b1f587a3617280
+        with:
+          repo: ${{ github.repository }}
+          service: gateway
+          version: ${{ steps.version.outputs.value }}
+          commit-sha: ${{ github.sha }}
+          trigger: manual
+          artifact: target/release/gateway
+          artifact-type: binary
+          artifact-name: conxian-gateway
+          artifact-reference: ${{ env.REMOTE_BIN }}
+          checks: |
+            local-health=passed
+            public-health=passed
+          evidence-uri: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
       # Publishing to a branch of this public repository is what lets the consumer read the
       # record anonymously: `conxian-business` fetches it over HTTPS and holds no credential
