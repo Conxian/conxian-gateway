@@ -1,0 +1,25 @@
+{
+  "resultVersion": "1.0.0",
+  "manifestRef": "gateway.json",
+  "timestamp": "2026-12-03T16:00:18Z",
+  "verifier": "deploy-do.yml",
+  "outcome": "passed",
+  "checks": [
+    {
+      "name": "local-health",
+      "status": "passed",
+      "evidence": {
+        "type": "artifact-uri",
+        "uri": "https://github.com/Conxian/conxian-gateway/actions/runs/47144387396"
+      }
+    },
+    {
+      "name": "public-health",
+      "status": "passed",
+      "evidence": {
+        "type": "artifact-uri",
+        "uri": "https://github.com/Conxian/conxian-gateway/actions/runs/47144387396"
+      }
+    }
+  ]
+}
