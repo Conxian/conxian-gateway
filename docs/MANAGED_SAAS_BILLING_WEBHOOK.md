@@ -98,7 +98,7 @@ windows (2026-11-29):
 | Provider | Retry behaviour | Source |
 |----------|-----------------|--------|
 | Paddle (recommended) | live: up to 60 attempts over ~2 days (`60 × n^1.1` s backoff); sandbox: 3 attempts within ~2 min | `developer.paddle.com/webhooks/about/respond-to-webhooks/#handle-retries` |
-| Lemon Squeezy (fallback) | up to 3 further attempts, exponential backoff (≈5 s / 25 s / 125 s), then dropped | `docs.lemonsqueezy.com/help/webhooks/webhook-requests` |
+| Lemon Squeezy (legacy, EOL 2027-03-31) | up to 3 further attempts, exponential backoff (≈5 s / 25 s / 125 s), then dropped | `docs.lemonsqueezy.com/help/webhooks/webhook-requests` |
 
 Retention decision: keep events for **at least 30 days** (≥ 15× the longest
 documented retry window). No pruning is implemented today — each row is a few
