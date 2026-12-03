@@ -1,0 +1,157 @@
+name: Rollback Gateway (DigitalOcean)
+
+# The rollback path SOP-05 requires, next to `deploy-do.yml`.
+#
+# The deploy keeps the binary it replaced at `/usr/local/bin/conxian-gateway.prev` and the SHA
+# that produced it at `/etc/conxian-gateway.prev-sha`. Restoring those is a real rollback of a
+# known artifact; rebuilding an older commit on the runner is not, because the toolchain and
+# lockfile may have moved since.
+#
+# It fails closed when there is no previous binary, rather than restarting the service with
+# something unexpected.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pin:
+        description: 'Unused for the gateway; present so the dispatch form matches the other repositories.'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  # `contents: write` is only for publishing the deployment manifest.
+  contents: write
+
+concurrency:
+  group: rollback-gateway
+  cancel-in-progress: false
+
+env:
+  PUBLIC_BASE_URL: https://api.conxian-labs.com
+  REMOTE_BIN: /usr/local/bin/conxian-gateway
+  UNIT: conxian-gateway
+
+jobs:
+  rollback:
+    name: Restore the previous binary and record it
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require deploy credentials
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in HOST USER KEY; do
+            if [[ -z "${!v}" ]]; then echo "error: ${v} is not configured" >&2; missing=1; fi
+          done
+          exit "${missing}"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install SSH key
+        env:
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${KEY}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Restore the previous binary and restart
+        id: restore
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          sha=$(ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" bash -s <<'REMOTE'
+          set -euo pipefail
+          if [ ! -f /usr/local/bin/conxian-gateway.prev ]; then
+            echo "error: no previous binary to restore" >&2
+            exit 1
+          fi
+          install -m 0755 /usr/local/bin/conxian-gateway.prev /usr/local/bin/conxian-gateway
+          if [ -f /etc/conxian-gateway.prev-sha ]; then
+            cat /etc/conxian-gateway.prev-sha
+            cp -f /etc/conxian-gateway.prev-sha /etc/conxian-gateway.deployed-sha
+          fi
+          systemctl restart conxian-gateway
+          systemctl is-active conxian-gateway
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:3000/api/v1/health; then
+              ok=1; echo "local health ok (attempt ${i})" >&2; break
+            fi
+            sleep 2
+          done
+          if [ "${ok}" != "1" ]; then echo "error: local health not ready" >&2; exit 1; fi
+          REMOTE
+          )
+          sha=$(printf '%s' "${sha}" | tail -1 | tr -d '[:space:]')
+          echo "restored-sha=${sha}"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+
+      - name: Smoke-check the public surface
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${PUBLIC_BASE_URL}/api/v1/health" || true)
+            if [[ "${code}" == "200" ]]; then echo "healthy (attempt ${i})"; exit 0; fi
+            sleep 5
+          done
+          echo "error: ${PUBLIC_BASE_URL}/api/v1/health did not return 200 within 150s" >&2
+          exit 1
+
+      - name: Read the workspace version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(grep -m1 -A5 '^\[workspace\.package\]' Cargo.toml | sed -n 's/^version *= *"\(.*\)"/\1/p')
+          if [ -z "${version}" ]; then echo "::error::no version in Cargo.toml"; exit 1; fi
+          echo "value=${version}" >> "${GITHUB_OUTPUT}"
+
+      - name: Archive the repository tree
+        id: archive
+        run: |
+          set -euo pipefail
+          git archive --format=tar HEAD > "${RUNNER_TEMP}/gateway.tar"
+          echo "path=${RUNNER_TEMP}/gateway.tar" >> "${GITHUB_OUTPUT}"
+
+      # The checksum covers the source archive; the installed bytes are attested by the
+      # restore step, which copies the binary that was saved at deploy time.
+      - name: Emit the deployment manifest and verification result
+        uses: Conxian/.github/actions/emit-deployment-manifest@25214fcf4f1b09b056fda5b840b1f587a3617280
+        with:
+          repo: ${{ github.repository }}
+          service: gateway
+          version: ${{ steps.version.outputs.value }}
+          commit-sha: ${{ steps.restore.outputs.sha }}
+          trigger: manual
+          artifact: ${{ steps.archive.outputs.path }}
+          artifact-type: binary
+          artifact-name: conxian-gateway
+          artifact-reference: "rollback to /usr/local/bin/conxian-gateway.prev on ${{ secrets.DO_DEPLOY_HOST }}; checksum covers the source archive"
+          checks: |
+            local-health=passed
+            public-health=passed
+          evidence-uri: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Publish the manifest to the deployment-manifests branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan deployment-manifests-publish
+          git rm -rf . --quiet
+          mkdir -p manifests
+          cp "${RUNNER_TEMP}"/manifests/*.json manifests/
+          git add manifests
+          git commit --quiet -m "deployment manifest: gateway rollback to ${{ steps.restore.outputs.sha }}"
+          git push --force origin HEAD:deployment-manifests
