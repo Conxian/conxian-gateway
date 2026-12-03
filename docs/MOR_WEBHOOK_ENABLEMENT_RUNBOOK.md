@@ -21,8 +21,13 @@ change, not a code change. See `MANAGED_SAAS_BILLING_WEBHOOK.md` for the design.
 The recommended provider is **Paddle** (`MOR_PROVIDER=paddle`), selected
 2026-11-11 for API-first catalogue management (products and prices are created
 over the API, so the catalogue is scriptable and reproducible in a sandbox).
-**Lemon Squeezy** (`MOR_PROVIDER=lemonsqueezy`) remains fully supported as the
-fallback; the handler is provider-neutral and both are implemented. See
+**Lemon Squeezy** (`MOR_PROVIDER=lemonsqueezy`) is **retired for new business**.
+Stripe announced the wind-down on 2026-11-16 and payment processing ends
+**2027-03-31** with no extension, so no new subscription may be created on it
+(`Provider::accepts_new_subscriptions` returns `false`). The webhook path is
+retained deliberately: existing subscriptions, renewals and replays must keep
+verifying until the EOL, and historical events must remain parseable for
+reconciliation. Do not remove the `LemonSqueezy` variant before then. See
 `conxian-business` `docs/research/MOR_PROVIDER_API_FIRST_REPLACEMENT_2026_11_11.md`.
 
 Set the provider up so it produces exactly what the handler reads.
@@ -48,7 +53,7 @@ Set the provider up so it produces exactly what the handler reads.
    drive a `subscription.created` → `subscription.canceled` cycle before
    pointing production at the destination.
 
-### Lemon Squeezy (fallback)
+### Lemon Squeezy (legacy — retired for new business, EOL 2027-03-31)
 
 1. **Store** — create the store (name `Conxian Labs`, a unique slug, and the
    country of the registered legal entity).
