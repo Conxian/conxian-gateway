@@ -10,4 +10,4 @@ permissions:
 
 jobs:
   dependency-review:
-    uses: Conxian/.github/.github/workflows/dependency-review.yml@a65e444ec53acc06c7604cd15a1024ae5cbe3ea6 # main
+    uses: Conxian/.github/.github/workflows/dependency-review.yml@7d0518da6d26dbe0d4fd96f4b2ea3f4ace3eb29c # main
