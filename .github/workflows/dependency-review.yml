@@ -6,8 +6,15 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 jobs:
   dependency-review:
-    uses: Conxian/.github/.github/workflows/dependency-review.yml@a65e444ec53acc06c7604cd15a1024ae5cbe3ea6 # main
+    name: Dependency Review
+    runs-on: ubuntu-latest
+    steps:
+      # Single definition of the estate policy: fail on high severity and deny
+      # GPL-2.0, GPL-3.0, LGPL-2.1, LGPL-3.0, AGPL-3.0. Previously this file
+      # pinned a revision of the shared workflow from before the denylist
+      # existed, so it reviewed severity only and never checked a licence.
+      - name: Estate dependency and licence review
+        uses: Conxian/.github/actions/dependency-review@b4a2fac440b72fb9c20861df7489e937a9b47326 # main
