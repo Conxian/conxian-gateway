@@ -60,7 +60,26 @@ impl Provider {
             _ => None,
         }
     }
+
+    /// Whether this provider may start a **new** subscription.
+    ///
+    /// Lemon Squeezy is retired for new business. Its webhook path stays live so
+    /// existing subscriptions, renewals, and replays keep working until
+    /// [`LEMON_SQUEEZY_EOL`], but no new subscription may be created on it.
+    /// New checkouts go through `paystack_checkout`, which is Paystack-only.
+    pub const fn accepts_new_subscriptions(self) -> bool {
+        !matches!(self, Self::LemonSqueezy)
+    }
 }
+
+/// The date Lemon Squeezy stops processing payments.
+///
+/// Stripe announced the wind-down on 2026-11-16: new store sign-ups closed
+/// immediately and all payment processing ends on this date. Existing
+/// subscriptions and webhook events remain valid until then, which is why the
+/// [`Provider::LemonSqueezy`] variant is retained rather than removed — dropping
+/// it would break replay and reconciliation of historical events.
+pub const LEMON_SQUEEZY_EOL: &str = "2027-03-31";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WebhookError {
@@ -708,6 +727,40 @@ mod tests {
             verify_signature(Provider::LemonSqueezy, "s3cret", &HeaderMap::new(), body, 0),
             Err(WebhookError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn lemon_squeezy_is_retired_for_new_subscriptions() {
+        // Stripe announced the wind-down on 2026-11-16. New business must not be
+        // placed on it; existing subscriptions keep working via the webhook path.
+        assert!(!Provider::LemonSqueezy.accepts_new_subscriptions());
+        assert!(Provider::Paystack.accepts_new_subscriptions());
+        assert!(Provider::Paddle.accepts_new_subscriptions());
+    }
+
+    #[test]
+    fn lemon_squeezy_webhooks_remain_parseable_after_retirement() {
+        // Retiring the provider for new business must not break existing
+        // subscriptions, renewals, or replays.
+        assert_eq!(
+            Provider::parse("lemonsqueezy"),
+            Some(Provider::LemonSqueezy)
+        );
+        assert_eq!(
+            map_lemon_event("subscription_created"),
+            Some(KeyAction::Mint)
+        );
+        assert_eq!(
+            map_lemon_event("subscription_cancelled"),
+            Some(KeyAction::Revoke)
+        );
+    }
+
+    #[test]
+    fn lemon_squeezy_eol_matches_the_announced_shutdown() {
+        // Pinned so the date cannot drift silently: Lemon Squeezy stops
+        // processing payments on 2027-03-31 with no extension.
+        assert_eq!(LEMON_SQUEEZY_EOL, "2027-03-31");
     }
 
     #[test]
