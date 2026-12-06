@@ -98,6 +98,19 @@ jobs:
             echo "error: the configured invoice key did not authenticate against ${BASE}; refusing to change the deployment" >&2
             exit 1
           fi
+          # A 1-sat invoice proves the backend can actually mint, not just answer
+          # the wallet read. The response body is diagnostic because the gateway
+          # otherwise only reports the HTTP status.
+          create_status=$(curl -sS -o /tmp/lnbits-create.json -w '%{http_code}' --max-time 15 \
+            -X POST "${CREATE}" \
+            -H "X-Api-Key: ${LIGHTNING_INVOICE_API_KEY}" \
+            -H 'content-type: application/json' \
+            -d '{"out":false,"amount":1,"memo":"conxian-ops-diagnostic"}')
+          echo "lnbits_create_status=${create_status}"
+          if [[ "${create_status}" != "200" && "${create_status}" != "201" ]]; then
+            echo "lnbits_create_response=$(head -c 500 /tmp/lnbits-create.json)" >&2
+            exit 1
+          fi
 
           if [[ "${APPLY}" != "true" ]]; then
             echo "apply=false; no deployment change made"
