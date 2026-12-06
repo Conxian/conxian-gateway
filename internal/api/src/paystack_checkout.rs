@@ -134,6 +134,15 @@ pub struct ClaimRequest {
     pub reference: String,
 }
 
+/// Recover a key from the payment receipt instead of the original browser
+/// session. Paystack emails the reference; the customer supplies the same
+/// receipt email. Both must match the verified transaction.
+#[derive(Debug, Deserialize)]
+pub struct RecoverRequest {
+    pub reference: String,
+    pub email: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ClaimResponse {
     pub tenant_id: String,
@@ -272,11 +281,10 @@ fn public_endpoint(tenant_id: &str) -> String {
     )
 }
 
-async fn verify_paystack_transaction(
+async fn fetch_paystack_transaction(
     config: &CheckoutConfig,
-    tenant_id: &str,
     reference: &str,
-) -> Result<(), (StatusCode, String)> {
+) -> Result<serde_json::Value, (StatusCode, String)> {
     let client = reqwest::Client::new();
     let response = client
         .get(format!(
@@ -308,6 +316,14 @@ async fn verify_paystack_transaction(
             "the payment is not settled yet".to_string(),
         ));
     }
+    Ok(data)
+}
+
+fn validate_paid_transaction(
+    data: &serde_json::Value,
+    config: &CheckoutConfig,
+    tenant_id: &str,
+) -> Result<(), (StatusCode, String)> {
     let paid_tenant = data
         .pointer("/metadata/tenant_id")
         .and_then(|v| v.as_str())
@@ -339,6 +355,16 @@ async fn verify_paystack_transaction(
         }
     }
     Ok(())
+}
+
+fn receipt_email_matches(data: &serde_json::Value, email: &str) -> bool {
+    let paid = data
+        .pointer("/customer/email")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    !paid.is_empty() && paid == email.trim().to_ascii_lowercase()
 }
 
 /// HTTP handler: create a Paystack checkout for one tenant.
@@ -447,7 +473,24 @@ pub(crate) async fn checkout_handler(
     }))
 }
 
-/// HTTP handler: exchange a one-time claim token for a freshly minted key.
+async fn mint_managed_key(tenant_id: &str) -> Result<String, (StatusCode, String)> {
+    let key_store = crate::routes::mor_key_store_from_env().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "managed key store is not configured".to_string(),
+    ))?;
+    let minter = crate::billing::StoreKeyMinter::new(Some(key_store));
+    crate::billing::KeyMinter::mint(
+        &minter,
+        tenant_id,
+        "managed",
+        now_secs() + CLAIM_KEY_TTL_SECONDS,
+    )
+    .await
+    .map_err(|_| (StatusCode::BAD_GATEWAY, "key mint failed".to_string()))
+}
+
+/// `POST /api/v1/billing/paystack/claim` — exchange a one-time claim token for a
+/// freshly minted key.
 ///
 /// The gateway verifies the transaction directly with Paystack before minting.
 /// The webhook may mint a second key if it arrives later, but
@@ -486,7 +529,8 @@ pub(crate) async fn claim_handler(
             "claim not found or expired".to_string(),
         ))?;
 
-    verify_paystack_transaction(&config, &tenant_id, req.reference.trim()).await?;
+    let transaction = fetch_paystack_transaction(&config, req.reference.trim()).await?;
+    validate_paid_transaction(&transaction, &config, &tenant_id)?;
 
     let consumed = store
         .mark_claimed(&claim_hash, req.reference.trim())
@@ -501,28 +545,65 @@ pub(crate) async fn claim_handler(
         return Err((StatusCode::CONFLICT, "claim already used".to_string()));
     }
 
-    let key_store = crate::routes::mor_key_store_from_env().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "managed key store is not configured".to_string(),
-    ))?;
-    let minter = crate::billing::StoreKeyMinter::new(Some(key_store));
-    let api_key = match crate::billing::KeyMinter::mint(
-        &minter,
-        &tenant_id,
-        "managed",
-        now_secs() + CLAIM_KEY_TTL_SECONDS,
-    )
-    .await
-    {
+    let api_key = match mint_managed_key(&tenant_id).await {
         Ok(key) => key,
-        Err(_) => {
+        Err(error) => {
             // The claim is only burned once the key exists; a transient mint
             // error must leave the customer able to retry.
             let _ = store.reopen(&claim_hash).await;
-            return Err((StatusCode::BAD_GATEWAY, "key mint failed".to_string()));
+            return Err(error);
         }
     };
 
+    Ok(Json(ClaimResponse {
+        tenant_id: tenant_id.clone(),
+        api_key,
+        endpoint_url: public_endpoint(&tenant_id),
+        tier: "managed",
+    }))
+}
+
+/// `POST /api/v1/billing/paystack/recover` — recover a key from the receipt.
+///
+/// The caller must present the Paystack reference and the email on the receipt.
+/// The gateway verifies both against the provider before rotating the tenant's
+/// managed key. This does not depend on the browser session that started the
+/// checkout.
+pub(crate) async fn recover_handler(
+    Json(req): Json<RecoverRequest>,
+) -> Result<Json<ClaimResponse>, (StatusCode, String)> {
+    let reference = req.reference.trim();
+    let email = req.email.trim();
+    if reference.is_empty() || reference.len() > 128 {
+        return Err((StatusCode::BAD_REQUEST, "invalid reference".to_string()));
+    }
+    if email.len() < 3 || email.len() > 254 || !email.contains('@') {
+        return Err((StatusCode::BAD_REQUEST, "invalid email".to_string()));
+    }
+    let config = CheckoutConfig::from_env().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "card checkout is not configured".to_string(),
+    ))?;
+    let transaction = fetch_paystack_transaction(&config, reference).await?;
+    let tenant_id = transaction
+        .pointer("/metadata/tenant_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if tenant_id.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "the payment does not identify a tenant".to_string(),
+        ));
+    }
+    validate_paid_transaction(&transaction, &config, &tenant_id)?;
+    if !receipt_email_matches(&transaction, email) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "the receipt email does not match this payment".to_string(),
+        ));
+    }
+    let api_key = mint_managed_key(&tenant_id).await?;
     Ok(Json(ClaimResponse {
         tenant_id: tenant_id.clone(),
         api_key,
@@ -656,9 +737,10 @@ mod tests {
             .await;
         let mut cfg = config(None, Some(400_000));
         cfg.api_base = server.uri();
-        assert!(verify_paystack_transaction(&cfg, "tenant-1", "cxcard_test")
+        let transaction = fetch_paystack_transaction(&cfg, "cxcard_test")
             .await
-            .is_ok());
+            .expect("settled transaction");
+        assert!(validate_paid_transaction(&transaction, &cfg, "tenant-1").is_ok());
     }
 
     #[tokio::test]
@@ -681,8 +763,23 @@ mod tests {
             .await;
         let mut cfg = config(None, Some(400_000));
         cfg.api_base = server.uri();
-        assert!(verify_paystack_transaction(&cfg, "tenant-1", "cxcard_test")
+        let transaction = fetch_paystack_transaction(&cfg, "cxcard_test")
             .await
-            .is_err());
+            .expect("settled transaction");
+        assert!(validate_paid_transaction(&transaction, &cfg, "tenant-1").is_err());
+    }
+
+    #[test]
+    fn receipt_recovery_requires_the_verified_customer_email() {
+        let paid = serde_json::json!({
+            "customer": { "email": "Buyer@Example.test" },
+            "metadata": { "tenant_id": "tenant-1" }
+        });
+        assert!(receipt_email_matches(&paid, "buyer@example.test"));
+        assert!(!receipt_email_matches(&paid, "other@example.test"));
+        assert!(!receipt_email_matches(
+            &serde_json::json!({}),
+            "buyer@example.test"
+        ));
     }
 }
