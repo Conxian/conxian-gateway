@@ -18,7 +18,8 @@
 //! (token issue) behind those traits at wiring time.
 
 use crate::credit_ledger::{CreditLedger, PrepayQuote, Term};
-use axum::extract::Query;
+use crate::tenant::TenantContext;
+use axum::extract::{Extension, Query};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -911,6 +912,27 @@ pub(crate) async fn verify_handler(
             (status, e.to_string())
         })?;
     Ok(axum::Json(activation))
+}
+
+/// `GET /api/v1/agent/account` — read the authenticated tenant's account.
+///
+/// The managed-auth middleware has already proved the bearer key and inserted
+/// the tenant context. This endpoint never accepts a tenant from the caller.
+pub(crate) async fn managed_account_handler(
+    Extension(ctx): Extension<TenantContext>,
+) -> axum::Json<serde_json::Value> {
+    let balance = billing_service().balance(&ctx.tenant_id);
+    let base = std::env::var("PUBLIC_BASE_URL")
+        .or_else(|_| std::env::var("GATEWAY_PUBLIC_BASE_URL"))
+        .unwrap_or_else(|_| "https://api.conxian-labs.com".to_string())
+        .trim_end_matches('/')
+        .to_string();
+    axum::Json(serde_json::json!({
+        "tenant_id": ctx.tenant_id,
+        "tier": ctx.tier,
+        "balance_sats": balance,
+        "endpoint_url": format!("{base}/api/v1/agent?tenant={}", ctx.tenant_id),
+    }))
 }
 
 pub(crate) async fn balance_handler(
