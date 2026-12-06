@@ -10,4 +10,14 @@ permissions:
 
 jobs:
   dependency-review:
-    uses: Conxian/.github/.github/workflows/dependency-review.yml@e5c58c9b25da1d2acc21499d5ea5d35564f0e07c # main
+    # This job calls the shared workflow rather than the shared action directly, and
+    # that is deliberate. The required status check on main, staged and dev is the
+    # context `dependency-review / dependency-review`, which only a reusable-workflow
+    # call produces. A direct action step renames it to `Dependency Review`, and the
+    # ruleset cannot be updated with this token (403), so every promotion would wait
+    # forever for a check that never reports.
+    #
+    # The policy still has one definition: the shared workflow is a thin wrapper around
+    # Conxian/.github/actions/dependency-review, so both consumption styles enforce the
+    # same licence set.
+    uses: Conxian/.github/.github/workflows/dependency-review.yml@7d0518da6d26dbe0d4fd96f4b2ea3f4ace3eb29c # main
