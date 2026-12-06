@@ -15,13 +15,28 @@
 //!   amount the endpoint answers 503 rather than inventing a default, so an
 //!   unconfigured gateway cannot take money it cannot price.
 
+use crate::mor_webhook::{mint_key_material, KeyStore};
+use crate::tenant::TenantContext;
+use axum::extract::Extension;
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_API_BASE: &str = "https://api.paystack.co";
+
+/// Durable key store, set once by `init_managed_store`. Managed-key rotation
+/// uses it so a card tenant (which has no onboarding record) can rotate
+/// without inventing an onboarding row.
+static KEY_STORE: OnceLock<Arc<dyn KeyStore>> = OnceLock::new();
+
+pub(crate) fn set_key_store(store: Option<Arc<dyn KeyStore>>) {
+    if let Some(store) = store {
+        let _ = KEY_STORE.set(store);
+    }
+}
 const DEFAULT_ALLOWED_CALLBACK_ORIGINS: &str = "https://www.conxian-labs.com";
 const CLAIM_TTL_SECONDS: i32 = 30 * 60;
 const CLAIM_KEY_TTL_SECONDS: u64 = 30 * 24 * 60 * 60;
@@ -201,6 +216,32 @@ fn checked_callback(
         return Err(());
     }
     Ok(Some(parsed.to_string()))
+}
+
+/// `POST /api/v1/agent/keys/rotate` — rotate the caller's managed key.
+///
+/// The caller is authenticated by the current key (or Fusion JWT) through the
+/// managed-auth middleware. `mint_key` retires the previous active key and
+/// inserts the new one in one transaction, so the old key stops working at the
+/// same time the new one starts. The plaintext is returned exactly once.
+pub async fn rotate_key_handler(
+    Extension(ctx): Extension<TenantContext>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let store = KEY_STORE.get().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "managed key store is not configured".to_string(),
+    ))?;
+    let (api_key, hash) = mint_key_material();
+    store
+        .mint_key(&ctx.tenant_id, &hash, &ctx.tier)
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(serde_json::json!({
+        "tenant_id": ctx.tenant_id,
+        "tier": ctx.tier,
+        "api_key": api_key,
+        "endpoint_url": public_endpoint(&ctx.tenant_id),
+    })))
 }
 
 fn hash_claim_token(token: &str) -> String {

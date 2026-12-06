@@ -81,6 +81,7 @@ pub async fn init_managed_store() -> Result<(), String> {
     crate::paystack_claim_store::set_global(Some(std::sync::Arc::new(
         crate::paystack_claim_store::PaystackClaimStore::new(pool.clone()),
     )));
+    crate::paystack_checkout::set_key_store(mor_key_store_from_env());
     crate::metered_charge_store::set_global(Some(std::sync::Arc::new(
         crate::metered_charge_store::MeteredChargeStore::new(pool),
     )));
@@ -466,6 +467,17 @@ pub fn configure_routes(
         .route("/agent/propose", post(handlers::ingress_iso20022))
         .route("/agent/verify", post(handlers::verify_attestation))
         .route("/agent/chains", get(handlers::list_supported_chains))
+        // Self-service account and key rotation, authenticated by the managed
+        // key itself. Card tenants have no onboarding record, so rotation must
+        // go through the durable key store rather than the onboarding service.
+        .route(
+            "/agent/account",
+            get(crate::billing::managed_account_handler),
+        )
+        .route(
+            "/agent/keys/rotate",
+            post(crate::paystack_checkout::rotate_key_handler),
+        )
         // Metered customer operations moved off the admin router so a `cxn_agent_*`
         // key can use them (gateway#1133). Same paths -> metering unchanged.
         .route("/nwc/relay", post(handlers::nwc_relay_settle))
