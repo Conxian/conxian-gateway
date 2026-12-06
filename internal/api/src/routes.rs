@@ -184,6 +184,12 @@ pub fn configure_routes(
             "/billing/paystack/claim",
             post(crate::paystack_checkout::claim_handler),
         )
+        // Receipt-based recovery: the provider's reference and receipt email
+        // prove the purchase when the original browser session is gone.
+        .route(
+            "/billing/paystack/recover",
+            post(crate::paystack_checkout::recover_handler),
+        )
         .route("/billing/balance", get(crate::billing::balance_handler))
         // Protocol-fee meter (#974): the market SDK posts a priced fee report
         // here after each settlement; the GET returns the gateway's own

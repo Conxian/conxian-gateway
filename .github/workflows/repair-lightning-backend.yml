@@ -1,0 +1,151 @@
+name: Repair Lightning invoice backend
+
+# Operational runbook-as-workflow: point the deployed gateway at a reachable
+# LNbits-compatible invoice backend without editing secrets by hand. The host
+# is supplied at dispatch time because it is an operational endpoint, not a
+# repository constant. The workflow is idempotent and fails closed before it
+# changes anything if the configured invoice key cannot authenticate.
+
+on:
+  workflow_dispatch:
+    inputs:
+      lnbits_base_url:
+        description: Reachable LNbits base URL (scheme + host only)
+        required: true
+        type: string
+      apply:
+        description: Write the create/check URLs and restart the gateway
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repair-lightning-backend
+  cancel-in-progress: false
+
+env:
+  PUBLIC_BASE_URL: https://api.conxian-labs.com
+
+jobs:
+  repair:
+    name: Diagnose and optionally apply
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Require deploy credentials
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in HOST USER KEY; do
+            if [[ -z "${!v}" ]]; then echo "error: ${v} is not configured in the production environment" >&2; missing=1; fi
+          done
+          exit "${missing}"
+
+      - name: Install SSH key
+        env:
+          KEY: ${{ secrets.DO_DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${KEY}" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Probe and apply the invoice backend
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          BASE: ${{ inputs.lnbits_base_url }}
+          APPLY: ${{ inputs.apply }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${BASE}" =~ ^https?://[A-Za-z0-9._:-]+$ ]]; then
+            echo "error: lnbits_base_url must be scheme + host only" >&2
+            exit 1
+          fi
+          ssh -i ~/.ssh/id_rsa "${USER}@${HOST}" "BASE='${BASE}' APPLY='${APPLY}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          ENV_FILE=/etc/conxian-gateway.env
+          [[ -f "${ENV_FILE}" ]] || { echo "error: ${ENV_FILE} missing" >&2; exit 1; }
+          set -a
+          # shellcheck disable=SC1090
+          . "${ENV_FILE}"
+          set +a
+          : "${LIGHTNING_INVOICE_API_KEY:?LIGHTNING_INVOICE_API_KEY is missing}"
+
+          origin() {
+            local u="${1:-}"
+            if [[ -z "${u}" ]]; then printf 'unset'; return; fi
+            printf '%s' "${u}" | sed -E 's#^(https?://[^/]+).*#\1#'
+          }
+          echo "current_create_origin=$(origin "${LIGHTNING_INVOICE_CREATE_URL:-}")"
+          echo "current_check_origin=$(origin "${LIGHTNING_INVOICE_CHECK_URL:-}")"
+
+          CREATE="${BASE%/}/api/v1/payments"
+          CHECK="${BASE%/}/api/v1/payments"
+          wallet_status=$(curl -sS -o /tmp/lnbits-wallet.json -w '%{http_code}' --max-time 15 \
+            -H "X-Api-Key: ${LIGHTNING_INVOICE_API_KEY}" "${BASE%/}/api/v1/wallet")
+          echo "lnbits_wallet_status=${wallet_status}"
+          if [[ "${wallet_status}" != "200" ]]; then
+            echo "error: the configured invoice key did not authenticate against ${BASE}; refusing to change the deployment" >&2
+            exit 1
+          fi
+
+          if [[ "${APPLY}" != "true" ]]; then
+            echo "apply=false; no deployment change made"
+            exit 0
+          fi
+
+          set_env() {
+            local k="$1" v="$2"
+            if grep -qE "^${k}=" "${ENV_FILE}"; then
+              sed -i "s#^${k}=.*#${k}=${v}#" "${ENV_FILE}"
+            else
+              printf '%s=%s\n' "${k}" "${v}" >> "${ENV_FILE}"
+            fi
+          }
+          set_env LIGHTNING_INVOICE_CREATE_URL "${CREATE}"
+          set_env LIGHTNING_INVOICE_CHECK_URL "${CHECK}"
+          systemctl restart conxian-gateway
+          systemctl is-active conxian-gateway
+          ok=0
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null --max-time 5 http://127.0.0.1:3000/api/v1/health; then
+              echo "local health ok (attempt ${i})"
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "${ok}" != "1" ]]; then
+            echo "error: local :3000 health did not recover within ~60s" >&2
+            exit 1
+          fi
+          REMOTE
+
+      - name: Verify a real invoice is returned
+        if: ${{ inputs.apply }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/subscribe.json -w '%{http_code}' --max-time 20 \
+            -X POST "${PUBLIC_BASE_URL}/api/v1/billing/subscribe" \
+            -H 'Content-Type: application/json' -d '{"plan":"business"}')
+          echo "subscribe_status=${code}"
+          python3 - <<'PY'
+          import json
+          d = json.load(open("/tmp/subscribe.json"))
+          pr = d.get("payment_request") or ""
+          print(f"invoice_id_present={bool(d.get('invoice_id'))}")
+          print(f"payment_request_len={len(pr)}")
+          print(f"amount_sats={d.get('amount_sats')}")
+          if len(pr) < 20 or not pr.startswith("ln"):
+              raise SystemExit("no BOLT11 invoice returned")
+          PY
