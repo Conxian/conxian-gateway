@@ -48,6 +48,26 @@ impl KeyStore for PgKeyStore {
             return Ok(ApplyOutcome::Duplicate);
         }
 
+        // A hosted card claim may have minted the first key before the webhook
+        // arrived. The tenant already has a working key, so do not supersede it
+        // with a server-to-server key the browser will never see.
+        if event.action == KeyAction::Mint {
+            let active: Option<i64> = sqlx::query_scalar(
+                "SELECT 1::bigint FROM managed_api_keys \
+                 WHERE tenant_id = $1 AND status = 'active' LIMIT 1",
+            )
+            .bind(&event.tenant_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("check active key: {e}"))?;
+            if active.is_some() {
+                tx.commit()
+                    .await
+                    .map_err(|e| format!("commit existing-key event: {e}"))?;
+                return Ok(ApplyOutcome::Duplicate);
+            }
+        }
+
         let outcome = match event.action {
             KeyAction::Mint | KeyAction::Rotate => {
                 let (key, hash) = mint_key_material();
@@ -221,6 +241,8 @@ pub const METERED_CHARGES_MIGRATION: &str =
     include_str!("../../../migrations/0008_metered_charges.sql");
 pub const METERED_CHARGE_ATTEMPT_MIGRATION: &str =
     include_str!("../../../migrations/0009_metered_charge_attempt.sql");
+pub const PAYSTACK_CLAIMS_MIGRATION: &str =
+    include_str!("../../../migrations/0010_paystack_claims.sql");
 
 /// Applies the idempotent schema migrations to `pool`.
 ///
@@ -248,6 +270,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), String> {
             "0009_metered_charge_attempt",
             METERED_CHARGE_ATTEMPT_MIGRATION,
         ),
+        ("0010_paystack_claims", PAYSTACK_CLAIMS_MIGRATION),
     ] {
         sqlx::raw_sql(sql)
             .execute(pool)

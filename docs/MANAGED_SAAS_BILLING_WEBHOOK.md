@@ -173,9 +173,13 @@ not confirm South Africa, so the card rail moves to Paystack (`MOR_PROVIDER=pays
 
 ### Starting a checkout
 
-`POST /api/v1/billing/paystack/checkout` with `{"tenant_id": "...", "email": "..."}` returns a
-Paystack hosted-checkout URL (`authorization_url`, `reference`, `mode`). The tenant is stamped into
-`metadata.tenant_id`, which is the only field the webhook trusts.
+`POST /api/v1/billing/paystack/checkout` with
+`{"tenant_id": "...", "email": "...", "callback_url": "https://www.conxian-labs.com/console/card-return/"}`
+returns a Paystack hosted-checkout URL (`authorization_url`, `reference`, `mode`) and a one-time
+`claim_token`. The tenant is stamped into `metadata.tenant_id`, which is the only field the webhook
+trusts. `callback_url` is optional but, when present, must have an origin in
+`PAYSTACK_ALLOWED_CALLBACK_ORIGINS` (comma-separated; default
+`https://www.conxian-labs.com`). This is the open-redirect boundary for the hosted payment.
 
 Two rules, both deliberate:
 
@@ -194,3 +198,30 @@ Two rules, both deliberate:
 
 A subscription renewal also fires `charge.success`, but it carries `data.plan`, so it is acknowledged
 and ignored — renewals must never supersede a key the tenant already paid for.
+
+### Claiming a hosted-card key
+
+A webhook-minted key is delivered server-to-server, so the browser cannot see it. The checkout
+therefore also returns a `claim_token` (64 hex characters). The browser store it in session storage
+and posts it back after Paystack redirects:
+
+```
+POST /api/v1/billing/paystack/claim
+{"claim_token": "<from checkout>", "reference": "<from the return URL>"}
+```
+
+The gateway:
+
+1. looks up the SHA-256 hash of the token and its unexpired, unused claim row;
+2. calls Paystack `GET /transaction/verify/{reference}` with the secret key;
+3. requires `data.status == "success"`, `metadata.tenant_id` equal to the claim tenant, and the
+   configured plan code or a sufficient amount;
+4. consumes the claim atomically and mints one managed key;
+5. returns `{tenant_id, api_key, endpoint_url, tier}` once. The key is not stored.
+
+The row lives in `paystack_claims` (migration `0010`). It expires after 30 minutes. A failed mint
+re-opens the claim so a transient error does not burn the customer's only retrieval path. If the
+Paystack webhook reaches the gateway first, it mints a key; when the browser later claims, the
+claim mints a second key, and the webhook's later retry is a no-op because
+`PgKeyStore::apply_event_atomic` never supersedes an active key for a `Mint` action. Whichever path
+finishes first leaves a key the customer can actually use.
