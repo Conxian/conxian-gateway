@@ -34,6 +34,7 @@ pub mod onboarding;
 pub mod onboarding_store;
 pub mod payment_control;
 pub mod paystack_checkout;
+pub mod paystack_claim_store;
 pub mod protocol_fee;
 pub mod rate_limit;
 pub mod routes;

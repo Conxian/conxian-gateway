@@ -78,6 +78,9 @@ pub async fn init_managed_store() -> Result<(), String> {
     crate::tenant_customer_store::set_global(Some(std::sync::Arc::new(
         crate::tenant_customer_store::TenantCustomerStore::new(pool.clone()),
     )));
+    crate::paystack_claim_store::set_global(Some(std::sync::Arc::new(
+        crate::paystack_claim_store::PaystackClaimStore::new(pool.clone()),
+    )));
     crate::metered_charge_store::set_global(Some(std::sync::Arc::new(
         crate::metered_charge_store::MeteredChargeStore::new(pool),
     )));
@@ -172,6 +175,13 @@ pub fn configure_routes(
         .route(
             "/billing/paystack/checkout",
             post(crate::paystack_checkout::checkout_handler),
+        )
+        // One-time claim for a completed hosted card checkout. The claim token
+        // is returned by checkout and consumed here after Paystack verifies the
+        // transaction, so the browser can receive a key the webhook never sees.
+        .route(
+            "/billing/paystack/claim",
+            post(crate::paystack_checkout::claim_handler),
         )
         .route("/billing/balance", get(crate::billing::balance_handler))
         // Protocol-fee meter (#974): the market SDK posts a priced fee report

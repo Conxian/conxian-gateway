@@ -18,8 +18,13 @@
 use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_API_BASE: &str = "https://api.paystack.co";
+const DEFAULT_ALLOWED_CALLBACK_ORIGINS: &str = "https://www.conxian-labs.com";
+const CLAIM_TTL_SECONDS: i32 = 30 * 60;
+const CLAIM_KEY_TTL_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 /// Server-side checkout configuration, resolved from the environment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +96,11 @@ pub enum CheckoutMode {
 pub struct CheckoutRequest {
     pub tenant_id: String,
     pub email: String,
+    /// The browser origin to return to after the hosted payment. Always
+    /// validated against `PAYSTACK_ALLOWED_CALLBACK_ORIGINS`; absent falls back
+    /// to the operator-configured `PAYSTACK_CALLBACK_URL`.
+    #[serde(default)]
+    pub callback_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,15 +108,38 @@ pub struct CheckoutResponse {
     pub authorization_url: String,
     pub reference: String,
     pub mode: &'static str,
+    /// One-time token the return page exchanges for the managed key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClaimRequest {
+    pub claim_token: String,
+    pub reference: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClaimResponse {
+    pub tenant_id: String,
+    pub api_key: String,
+    pub endpoint_url: String,
+    pub tier: &'static str,
 }
 
 /// Builds the `transaction/initialize` body. Pure, so the money rules above are
 /// testable without a network or a Paystack account.
-pub fn initialize_body(config: &CheckoutConfig, req: &CheckoutRequest) -> serde_json::Value {
+pub fn initialize_body(
+    config: &CheckoutConfig,
+    req: &CheckoutRequest,
+    reference: &str,
+    callback_url: Option<&str>,
+) -> serde_json::Value {
     let mut metadata = serde_json::json!({ "tenant_id": req.tenant_id });
     let mut body = serde_json::json!({
         "email": req.email,
         "currency": "ZAR",
+        "reference": reference,
         "metadata": metadata.clone(),
     });
     if let Some(plan) = &config.plan_code {
@@ -116,10 +149,155 @@ pub fn initialize_body(config: &CheckoutConfig, req: &CheckoutRequest) -> serde_
         metadata["grant"] = serde_json::Value::String("oneoff".to_string());
         body["metadata"] = metadata;
     }
-    if let Some(callback) = &config.callback_url {
-        body["callback_url"] = serde_json::Value::String(callback.clone());
+    if let Some(callback) = callback_url {
+        body["callback_url"] = serde_json::Value::String(callback.to_string());
     }
     body
+}
+
+fn callback_origins() -> Vec<String> {
+    std::env::var("PAYSTACK_ALLOWED_CALLBACK_ORIGINS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_ALLOWED_CALLBACK_ORIGINS.to_string())
+        .split(',')
+        .map(|v| v.trim().trim_end_matches('/').to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
+        .collect()
+}
+
+/// Validates a browser-supplied return URL. The gateway is the
+/// open-redirect boundary for a hosted payment, so only exact HTTPS origins
+/// (plus an explicit localhost origin in development) are accepted.
+fn checked_callback(
+    candidate: Option<&str>,
+    configured: Option<&str>,
+) -> Result<Option<String>, ()> {
+    let raw = match candidate {
+        Some(value) if !value.trim().is_empty() => value.trim(),
+        _ => match configured {
+            Some(value) if !value.trim().is_empty() => value.trim(),
+            _ => return Ok(None),
+        },
+    };
+    let parsed = reqwest::Url::parse(raw).map_err(|_| ())?;
+    if parsed.username() != "" || parsed.password().is_some() {
+        return Err(());
+    }
+    let host = parsed.host_str().ok_or(())?;
+    let origin = match parsed.port() {
+        Some(port) => format!("{}://{}:{}", parsed.scheme(), host, port),
+        None => format!("{}://{}", parsed.scheme(), host),
+    };
+    let allowed = callback_origins();
+    if !allowed.contains(&origin.to_ascii_lowercase()) {
+        return Err(());
+    }
+    if parsed.scheme() != "https"
+        && !allowed
+            .iter()
+            .any(|o| o == &origin.to_ascii_lowercase() && o.starts_with("http://"))
+    {
+        return Err(());
+    }
+    Ok(Some(parsed.to_string()))
+}
+
+fn hash_claim_token(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn public_endpoint(tenant_id: &str) -> String {
+    let base = std::env::var("PUBLIC_BASE_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var("MANAGED_GATEWAY_ENDPOINT")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .unwrap_or_else(|| "https://api.conxian-labs.com".to_string());
+    format!(
+        "{}/api/v1/agent?tenant={}",
+        base.trim_end_matches('/'),
+        urlencoding::encode(tenant_id)
+    )
+}
+
+async fn verify_paystack_transaction(
+    config: &CheckoutConfig,
+    tenant_id: &str,
+    reference: &str,
+) -> Result<(), (StatusCode, String)> {
+    let client = reqwest::Client::new();
+    let response = client
+        .get(format!(
+            "{}/transaction/verify/{}",
+            config.api_base,
+            urlencoding::encode(reference)
+        ))
+        .bearer_auth(&config.secret_key)
+        .send()
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::BAD_GATEWAY,
+                "payment provider unreachable".to_string(),
+            )
+        })?;
+    let status = response.status();
+    let payload: serde_json::Value = response.json().await.unwrap_or_default();
+    if !status.is_success() || payload.get("status").and_then(|v| v.as_bool()) != Some(true) {
+        return Err((
+            StatusCode::PAYMENT_REQUIRED,
+            "the payment provider did not confirm the transaction".to_string(),
+        ));
+    }
+    let data = payload.get("data").cloned().unwrap_or_default();
+    if data.get("status").and_then(|v| v.as_str()) != Some("success") {
+        return Err((
+            StatusCode::PAYMENT_REQUIRED,
+            "the payment is not settled yet".to_string(),
+        ));
+    }
+    let paid_tenant = data
+        .pointer("/metadata/tenant_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if paid_tenant != tenant_id {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "the payment does not belong to this tenant".to_string(),
+        ));
+    }
+    if let Some(plan) = &config.plan_code {
+        let paid_plan = data
+            .pointer("/plan/plan_code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if paid_plan != plan {
+            return Err((
+                StatusCode::PAYMENT_REQUIRED,
+                "the payment plan does not match this checkout".to_string(),
+            ));
+        }
+    } else if let Some(amount) = config.amount_minor {
+        let paid_amount = data.get("amount").and_then(|v| v.as_i64()).unwrap_or(-1);
+        if paid_amount < amount {
+            return Err((
+                StatusCode::PAYMENT_REQUIRED,
+                "the paid amount is below the configured price".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// HTTP handler: create a Paystack checkout for one tenant.
@@ -147,7 +325,43 @@ pub(crate) async fn checkout_handler(
         ));
     }
 
-    let body = initialize_body(&config, &req);
+    // The return page needs a one-time claim to obtain a key the browser can
+    // actually see. Without the durable claim store, taking a card payment would
+    // mint a server-to-server key nobody can retrieve, so fail closed first.
+    let claim_store = crate::paystack_claim_store::global().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "card key claims are not configured".to_string(),
+    ))?;
+
+    let callback = checked_callback(req.callback_url.as_deref(), config.callback_url.as_deref())
+        .map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "callback_url is not allowed".to_string(),
+            )
+        })?;
+
+    // Paystack echoes this reference and it is also the claim row key. Generating
+    // it here (rather than accepting one from the browser) prevents a caller from
+    // claiming someone else's checkout.
+    let reference = format!("cxcard_{}", uuid::Uuid::new_v4().simple());
+    let claim_token = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let claim_hash = hash_claim_token(&claim_token);
+    claim_store
+        .create(&claim_hash, &req.tenant_id, &reference, CLAIM_TTL_SECONDS)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "card key claims are temporarily unavailable".to_string(),
+            )
+        })?;
+
+    let body = initialize_body(&config, &req, &reference, callback.as_deref());
     let client = reqwest::Client::new();
     let response = client
         .post(format!("{}/transaction/initialize", config.api_base))
@@ -180,11 +394,6 @@ pub(crate) async fn checkout_handler(
             "payment provider returned no checkout url".to_string(),
         ))?
         .to_string();
-    let reference = data
-        .get("reference")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
     Ok(Json(CheckoutResponse {
         authorization_url,
         reference,
@@ -193,6 +402,91 @@ pub(crate) async fn checkout_handler(
             CheckoutMode::OneOff => "oneoff",
             CheckoutMode::Unconfigured => "unconfigured",
         },
+        claim_token: Some(claim_token),
+    }))
+}
+
+/// HTTP handler: exchange a one-time claim token for a freshly minted key.
+///
+/// The gateway verifies the transaction directly with Paystack before minting.
+/// The webhook may mint a second key if it arrives later, but
+/// `PgKeyStore::apply_event_atomic` will not supersede an active key, so the
+/// key returned here survives.
+pub(crate) async fn claim_handler(
+    Json(req): Json<ClaimRequest>,
+) -> Result<Json<ClaimResponse>, (StatusCode, String)> {
+    let claim_token = req.claim_token.trim();
+    if claim_token.len() < 32 || claim_token.len() > 128 {
+        return Err((StatusCode::BAD_REQUEST, "invalid claim token".to_string()));
+    }
+    if req.reference.trim().is_empty() || req.reference.len() > 128 {
+        return Err((StatusCode::BAD_REQUEST, "invalid reference".to_string()));
+    }
+    let store = crate::paystack_claim_store::global().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "card key claims are not configured".to_string(),
+    ))?;
+    let config = CheckoutConfig::from_env().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "card checkout is not configured".to_string(),
+    ))?;
+    let claim_hash = hash_claim_token(claim_token);
+    let tenant_id = store
+        .pending(&claim_hash, req.reference.trim())
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "claim lookup failed".to_string(),
+            )
+        })?
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            "claim not found or expired".to_string(),
+        ))?;
+
+    verify_paystack_transaction(&config, &tenant_id, req.reference.trim()).await?;
+
+    let consumed = store
+        .mark_claimed(&claim_hash, req.reference.trim())
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "claim consume failed".to_string(),
+            )
+        })?;
+    if !consumed {
+        return Err((StatusCode::CONFLICT, "claim already used".to_string()));
+    }
+
+    let key_store = crate::routes::mor_key_store_from_env().ok_or((
+        StatusCode::SERVICE_UNAVAILABLE,
+        "managed key store is not configured".to_string(),
+    ))?;
+    let minter = crate::billing::StoreKeyMinter::new(Some(key_store));
+    let api_key = match crate::billing::KeyMinter::mint(
+        &minter,
+        &tenant_id,
+        "managed",
+        now_secs() + CLAIM_KEY_TTL_SECONDS,
+    )
+    .await
+    {
+        Ok(key) => key,
+        Err(_) => {
+            // The claim is only burned once the key exists; a transient mint
+            // error must leave the customer able to retry.
+            let _ = store.reopen(&claim_hash).await;
+            return Err((StatusCode::BAD_GATEWAY, "key mint failed".to_string()));
+        }
+    };
+
+    Ok(Json(ClaimResponse {
+        tenant_id: tenant_id.clone(),
+        api_key,
+        endpoint_url: public_endpoint(&tenant_id),
+        tier: "managed",
     }))
 }
 
@@ -214,12 +508,18 @@ mod tests {
         CheckoutRequest {
             tenant_id: "tenant-1".to_string(),
             email: "buyer@example.test".to_string(),
+            callback_url: None,
         }
     }
 
     #[test]
     fn plan_mode_sends_the_plan_and_no_amount() {
-        let body = initialize_body(&config(Some("PLN_abc"), None), &request());
+        let body = initialize_body(
+            &config(Some("PLN_abc"), None),
+            &request(),
+            "cxcard_test",
+            Some("https://example.test/done"),
+        );
         assert_eq!(body["plan"], "PLN_abc");
         assert!(body.get("amount").is_none(), "the plan sets the price");
         assert_eq!(body["metadata"]["tenant_id"], "tenant-1");
@@ -229,7 +529,12 @@ mod tests {
 
     #[test]
     fn one_off_mode_sends_a_server_side_amount_and_marks_the_grant() {
-        let body = initialize_body(&config(None, Some(400_000)), &request());
+        let body = initialize_body(
+            &config(None, Some(400_000)),
+            &request(),
+            "cxcard_test",
+            Some("https://example.test/done"),
+        );
         assert_eq!(body["amount"], 400_000);
         assert_eq!(body["metadata"]["grant"], "oneoff");
         assert!(body.get("plan").is_none());
@@ -247,7 +552,96 @@ mod tests {
 
     #[test]
     fn callback_url_is_passed_through_when_configured() {
-        let body = initialize_body(&config(Some("PLN_abc"), None), &request());
+        let body = initialize_body(
+            &config(Some("PLN_abc"), None),
+            &request(),
+            "cxcard_test",
+            Some("https://example.test/done"),
+        );
         assert_eq!(body["callback_url"], "https://example.test/done");
+    }
+
+    #[test]
+    fn the_reference_is_gateway_generated_and_sent_to_paystack() {
+        let body = initialize_body(
+            &config(Some("PLN_abc"), None),
+            &request(),
+            "cxcard_test",
+            None,
+        );
+        assert_eq!(body["reference"], "cxcard_test");
+    }
+
+    #[test]
+    fn callback_validation_accepts_the_site_and_rejects_other_origins() {
+        assert!(checked_callback(
+            Some("https://www.conxian-labs.com/console/card-return/"),
+            None
+        )
+        .is_ok());
+        assert!(checked_callback(Some("https://evil.example/steal"), None).is_err());
+        assert!(checked_callback(
+            Some("http://www.conxian-labs.com/console/card-return/"),
+            None
+        )
+        .is_err());
+        assert!(checked_callback(Some("https://user:pass@www.conxian-labs.com/"), None).is_err());
+    }
+
+    #[test]
+    fn claim_hashes_are_not_reversible_plaintext() {
+        let hash = hash_claim_token("a".repeat(64).as_str());
+        assert_eq!(hash.len(), 64);
+        assert_ne!(hash, "a".repeat(64));
+    }
+
+    #[tokio::test]
+    async fn verification_accepts_a_settled_transaction_for_the_claim_tenant() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/transaction/verify/cxcard_test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status": true,
+                "data": {
+                    "status": "success",
+                    "amount": 400_000,
+                    "metadata": { "tenant_id": "tenant-1" }
+                }
+            })))
+            .mount(&server)
+            .await;
+        let mut cfg = config(None, Some(400_000));
+        cfg.api_base = server.uri();
+        assert!(verify_paystack_transaction(&cfg, "tenant-1", "cxcard_test")
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn verification_rejects_a_transaction_for_another_tenant() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/transaction/verify/cxcard_test"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status": true,
+                "data": {
+                    "status": "success",
+                    "amount": 400_000,
+                    "metadata": { "tenant_id": "tenant-2" }
+                }
+            })))
+            .mount(&server)
+            .await;
+        let mut cfg = config(None, Some(400_000));
+        cfg.api_base = server.uri();
+        assert!(verify_paystack_transaction(&cfg, "tenant-1", "cxcard_test")
+            .await
+            .is_err());
     }
 }
