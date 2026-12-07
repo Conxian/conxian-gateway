@@ -379,57 +379,27 @@ fn openapi_document() -> Value {
                     "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": { "description": "Usage/quota." } }
                 }
-            },
-            "/api/v1/contributions/award": {
-                "post": {
-                    "operationId": "contributionAward",
-                    "summary": "Mint Genesis Credits for a maintainer-confirmed contribution",
-                    "description": "Utility-only, non-transferable credits earned for verified work. Requires the contribution-ledger operator token.",
-                    "security": [ { "contributionLedgerToken": [] } ],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AwardRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Updated contributor summary." },
-                        "400": { "description": "Unknown contribution or empty contributor." },
-                        "401": { "description": "Invalid operator token." },
-                        "409": { "description": "Per-period credit cap reached." },
-                        "503": { "description": "Durable store unavailable." }
-                    }
-                }
-            },
-            "/api/v1/contributions/{contributor}": {
-                "get": {
-                    "operationId": "contributionSummary",
-                    "summary": "Genesis Credits balance and award history for a contributor",
-                    "security": [ { "contributionLedgerToken": [] } ],
-                    "parameters": [ { "name": "contributor", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": {
-                        "200": { "description": "Contributor summary." },
-                        "401": { "description": "Invalid operator token." }
-                    }
-                }
-            },
-            "/api/v1/contributions/redeem": {
-                "post": {
-                    "operationId": "contributionRedeem",
-                    "summary": "Redeem Genesis Credits for a platform utility",
-                    "description": "Spends credits on relay credits, a tier discount, a rate-limit uplift or an onboarding slot. Relay-credit redemptions grant into the metered credit balance.",
-                    "security": [ { "contributionLedgerToken": [] } ],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RedeemRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Redemption receipt." },
-                        "400": { "description": "Unknown redemption." },
-                        "401": { "description": "Invalid operator token." },
-                        "402": { "description": "Insufficient credits." },
-                        "503": { "description": "Durable store or relay sink unavailable." }
-                    }
-                }
             }
+        },
+        // Config-gated groups are declared here rather than in `paths`. An
+        // operation in `paths` is one this deployment serves; an operation here
+        // is one it can serve once the named gate is satisfied. Publishing the
+        // two in the same place is what made three operations 404 on the host
+        // that advertised them (#1193).
+        "x-conxian-gated": {
+            "groups": [
+                {
+                    "name": "contribution_ledger",
+                    "gate": "CONTRIBUTION_LEDGER_TOKEN",
+                    "mounted": false,
+                    "note": "Genesis Credits are utility-only and non-transferable. The group mounts only when the operator token is configured and a durable store is available; until then these operations are not served.",
+                    "operations": [
+                        { "method": "post", "path": "/api/v1/contributions/award", "operationId": "contributionAward" },
+                        { "method": "get", "path": "/api/v1/contributions/{contributor}", "operationId": "contributionSummary" },
+                        { "method": "post", "path": "/api/v1/contributions/redeem", "operationId": "contributionRedeem" }
+                    ]
+                }
+            ]
         }
     })
 }
@@ -535,10 +505,19 @@ mod tests {
         assert!(paths.contains_key("/api/v1/tenants/{tenant_id}"));
         assert!(paths.contains_key("/api/v1/tenants/{tenant_id}/terminate"));
         assert!(paths.contains_key("/api/v1/tenants/{tenant_id}/purge"));
-        // The Genesis Credits contribution ledger is advertised.
-        assert!(paths.contains_key("/api/v1/contributions/award"));
-        assert!(paths.contains_key("/api/v1/contributions/{contributor}"));
-        assert!(paths.contains_key("/api/v1/contributions/redeem"));
+        // The Genesis Credits contribution ledger is gated, so it is declared
+        // in `x-conxian-gated` and never in `paths`: a path is a promise that
+        // this deployment answers it (#1193).
+        assert!(!paths.contains_key("/api/v1/contributions/award"));
+        assert!(!paths.contains_key("/api/v1/contributions/{contributor}"));
+        assert!(!paths.contains_key("/api/v1/contributions/redeem"));
+        let gated = doc["x-conxian-gated"]["groups"]
+            .as_array()
+            .expect("gated groups");
+        assert_eq!(gated.len(), 1);
+        assert_eq!(gated[0]["gate"], "CONTRIBUTION_LEDGER_TOKEN");
+        assert_eq!(gated[0]["mounted"], false);
+        assert_eq!(gated[0]["operations"].as_array().unwrap().len(), 3);
         // Every referenced schema resolves.
         let schemas = doc["components"]["schemas"].as_object().unwrap();
         assert!(schemas.contains_key("Health"));
@@ -549,6 +528,23 @@ mod tests {
         let schemes = doc["components"]["securitySchemes"].as_object().unwrap();
         assert!(schemes.contains_key("onboardingToken"));
         assert!(schemes.contains_key("contributionLedgerToken"));
+    }
+
+    #[test]
+    fn gated_groups_never_appear_in_paths() {
+        // Structural guard for the class of defect in #1193: a config-gated
+        // group must not be published as a served operation.
+        let doc = openapi_document();
+        let paths = doc["paths"].as_object().expect("paths object");
+        for group in doc["x-conxian-gated"]["groups"].as_array().expect("groups") {
+            for op in group["operations"].as_array().expect("operations") {
+                let path = op["path"].as_str().expect("path");
+                assert!(
+                    !paths.contains_key(path),
+                    "{path} is declared gated but published in paths"
+                );
+            }
+        }
     }
 
     #[test]
