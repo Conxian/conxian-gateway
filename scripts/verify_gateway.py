@@ -101,9 +101,21 @@ def check_metrics(client: GatewayClient) -> CheckResult:
 
 
 def check_version(client: GatewayClient) -> CheckResult:
+    """Build identity, not a hand-maintained semver (Gateway #1195).
+
+    A deployment answers an object with `commit` so a gate can compare the
+    running build with the one it intended to ship. Older deployments answer a
+    bare semver string; those still pass, but the detail says which shape was
+    seen so a stale host is visible rather than silently accepted.
+    """
     status, body, dur = client._request("/api/v1/version")
-    ok = status == 200 and isinstance(body, str)
-    return CheckResult("api_version", ok, str(body), dur)
+    if isinstance(body, dict):
+        ok = status == 200 and "version" in body and "commit" in body
+        detail = f"{body.get('version')} commit={body.get('commit')}"
+    else:
+        ok = status == 200 and isinstance(body, str)
+        detail = f"{body} (no build identity: pre-#1195 build)"
+    return CheckResult("api_version", ok, detail, dur)
 
 
 def check_state_authenticated(client: GatewayClient) -> CheckResult:

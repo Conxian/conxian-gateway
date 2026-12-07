@@ -163,7 +163,11 @@ pub fn configure_routes(
     let managed_auth = ManagedAuth::from_env_with_store(&api_token, mor_store.clone());
 
     let public_routes = Router::new()
+        // `/health` stays the liveness target; `/health/ready` reports each
+        // declared dependency and answers 503 when a required one is down.
         .route("/health", get(handlers::get_health))
+        .route("/health/live", get(handlers::get_health_live))
+        .route("/health/ready", get(handlers::get_health_ready))
         .route(
             "/billing/subscribe",
             post(crate::billing::subscribe_handler),
@@ -631,7 +635,7 @@ pub fn configure_routes(
     };
 
     Router::new()
-        .route("/api/v1/version", get(|| async { conxian_core::VERSION }))
+        .route("/api/v1/version", get(handlers::get_version))
         // Standards-based, unauthenticated API discovery (Gateway #711).
         .route("/openapi.json", get(crate::discovery::get_openapi))
         .route(
