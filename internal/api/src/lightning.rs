@@ -61,6 +61,13 @@ pub enum LightningBackendError {
 
 #[async_trait]
 pub trait LightningBackend: Send + Sync {
+    /// Stable backend identity, used by `/health/ready` and `/version` to say
+    /// which rail is actually wired. Defaults to `unknown` so a backend that
+    /// does not declare itself is visible as unconfigured rather than healthy.
+    fn name(&self) -> &'static str {
+        "unknown"
+    }
+
     /// Legacy: settle by paying an invoice. **Never call this with a
     /// client-supplied invoice** — it spends the operator wallet. The x402 rail
     /// uses [`Self::create_invoice`] + [`Self::lookup_invoice`] instead.
@@ -278,6 +285,10 @@ pub struct ProductionLightningBackend;
 
 #[async_trait]
 impl LightningBackend for ProductionLightningBackend {
+    fn name(&self) -> &'static str {
+        "production"
+    }
+
     async fn settle_payment(
         &self,
         _request: LightningSettlementRequest,
@@ -293,6 +304,10 @@ pub struct SimulatedLightningBackend;
 
 #[async_trait]
 impl LightningBackend for SimulatedLightningBackend {
+    fn name(&self) -> &'static str {
+        "simulated"
+    }
+
     /// Simulated server-issued invoice: the payment hash is derived from the
     /// amount so the matching `lookup_invoice` reports it settled for the exact
     /// bound amount.
@@ -362,6 +377,13 @@ pub struct LightningAdapter {
     max_retries: usize,
     now: Arc<dyn Fn() -> u64 + Send + Sync>,
     issued: Arc<Mutex<HashMap<String, IssuedChallenge>>>,
+}
+
+impl LightningAdapter {
+    /// Identity of the wired backend, for health and version reporting.
+    pub fn backend_name(&self) -> &'static str {
+        self.backend.name()
+    }
 }
 
 /// A challenge the server issued: the invoice the client must pay, bound to the
