@@ -556,6 +556,12 @@ pub fn configure_routes(
                     "/tenants/{tenant_id}/keys",
                     post(crate::onboarding::rotate_key),
                 )
+                // Explicit path for the destructive operation: `/keys` reads as
+                // additive, and this endpoint revokes the caller's active key.
+                .route(
+                    "/tenants/{tenant_id}/keys/rotate",
+                    post(crate::onboarding::rotate_key),
+                )
                 .route(
                     "/tenants/{tenant_id}/keys/{key_id}",
                     delete(crate::onboarding::revoke_key),
