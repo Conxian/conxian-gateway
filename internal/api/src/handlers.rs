@@ -64,10 +64,169 @@ async fn load_persisted_state(persistence: Arc<dyn Persistence>) -> Result<Persi
         .map_err(|_| ())
 }
 
+/// Process liveness. Cheap, dependency-free: this is the uptime-check target.
 pub async fn get_health() -> Json<Value> {
     // `service` is the runtime identity the status surface checks before it
     // will report this host as a verified, independent service.
     Json(json!({ "status": "ok", "service": "conxian-gateway" }))
+}
+
+/// Explicit alias of [`get_health`], so the contract is named in the path.
+pub async fn get_health_live() -> Json<Value> {
+    Json(json!({
+        "status": "ok",
+        "service": "conxian-gateway",
+        "check": "liveness",
+    }))
+}
+
+/// Declared dependencies, each with its own status. Answers 503 when a
+/// dependency the deployment declares required is not healthy.
+///
+/// Liveness alone said "ok" while both payment rails were closed (Gateway
+/// #1197): a process that is running is not a service that can do its job.
+pub async fn get_health_ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let report = readiness_report(&dependency_presence(&state), &required_dependencies());
+    let code = if report["status"] == "ready" {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (code, Json(report))
+}
+
+/// Build identity, not a hand-maintained semver: a deployment gate can compare
+/// `commit` with the commit it intended to ship (Gateway #1195).
+pub async fn get_version() -> Json<Value> {
+    Json(json!({
+        "version": conxian_core::VERSION,
+        "commit": build_identity("CONXIAN_GIT_COMMIT"),
+        "built_at": build_identity("CONXIAN_BUILT_AT"),
+        "dirty": build_identity("CONXIAN_GIT_DIRTY") != "unknown"
+            && build_identity("CONXIAN_GIT_DIRTY") != "false",
+        "service": "conxian-gateway",
+    }))
+}
+
+/// A value baked in at build time when present, otherwise read from the
+/// environment at runtime, otherwise `unknown`. Never panics.
+fn build_identity(key: &'static str) -> String {
+    if let Some(value) = option_env!("CONXIAN_GIT_COMMIT") {
+        if key == "CONXIAN_GIT_COMMIT" && !value.is_empty() {
+            return value.to_string();
+        }
+    }
+    if let Some(value) = option_env!("CONXIAN_BUILT_AT") {
+        if key == "CONXIAN_BUILT_AT" && !value.is_empty() {
+            return value.to_string();
+        }
+    }
+    if let Some(value) = option_env!("CONXIAN_GIT_DIRTY") {
+        if key == "CONXIAN_GIT_DIRTY" && !value.is_empty() {
+            return value.to_string();
+        }
+    }
+    std::env::var(key).unwrap_or_else(|_| "unknown".to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DependencyStatus {
+    Ok,
+    Absent,
+    Simulated,
+    Unconfigured,
+}
+
+impl DependencyStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Absent => "absent",
+            Self::Simulated => "simulated",
+            Self::Unconfigured => "unconfigured",
+        }
+    }
+}
+
+/// What the process can see of each dependency. Kept as data so the readiness
+/// rule is testable without constructing a full [`AppState`].
+#[derive(Debug, Clone)]
+struct DependencyPresence {
+    persistence: DependencyStatus,
+    coordinator: DependencyStatus,
+    lightning: DependencyStatus,
+    lightning_backend: String,
+}
+
+fn dependency_presence(state: &AppState) -> DependencyPresence {
+    let lightning_backend = state.lightning.backend_name().to_string();
+    DependencyPresence {
+        persistence: if state.persistence.is_some() {
+            DependencyStatus::Ok
+        } else {
+            DependencyStatus::Absent
+        },
+        coordinator: if state.coordinator.is_some() {
+            DependencyStatus::Ok
+        } else {
+            DependencyStatus::Absent
+        },
+        lightning: if lightning_backend == "simulated" {
+            DependencyStatus::Simulated
+        } else if lightning_backend == "unknown" {
+            DependencyStatus::Unconfigured
+        } else {
+            DependencyStatus::Ok
+        },
+        lightning_backend,
+    }
+}
+
+/// Dependencies the deployment declares required, from
+/// `CONXIAN_REQUIRED_DEPENDENCIES` (comma separated). Defaults to
+/// `persistence`: a gateway that cannot persist cannot serve.
+fn required_dependencies() -> Vec<String> {
+    let raw = std::env::var("CONXIAN_REQUIRED_DEPENDENCIES")
+        .unwrap_or_else(|_| "persistence".to_string());
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn readiness_report(presence: &DependencyPresence, required: &[String]) -> Value {
+    let checks = json!({
+        "persistence": {
+            "status": presence.persistence.as_str(),
+            "required": required.iter().any(|d| d == "persistence"),
+        },
+        "coordinator": {
+            "status": presence.coordinator.as_str(),
+            "required": required.iter().any(|d| d == "coordinator"),
+        },
+        "lightning": {
+            "status": presence.lightning.as_str(),
+            "backend": presence.lightning_backend,
+            "required": required.iter().any(|d| d == "lightning"),
+        },
+    });
+    let ready = required.iter().all(|dep| {
+        let status = match dep.as_str() {
+            "persistence" => presence.persistence,
+            "coordinator" => presence.coordinator,
+            "lightning" => presence.lightning,
+            // A dependency the deployment requires but this build cannot
+            // observe must not report ready.
+            _ => DependencyStatus::Unconfigured,
+        };
+        status == DependencyStatus::Ok
+    });
+    json!({
+        "status": if ready { "ready" } else { "not_ready" },
+        "service": "conxian-gateway",
+        "checks": checks,
+    })
 }
 
 pub async fn get_state(State(state): State<AppState>) -> Json<Value> {
@@ -2824,3 +2983,115 @@ pub async fn execute_bitflow_swap(
 
 // Proposal-only settlement is covered by the compliance-level
 // `propose_job_card_settlement` tests in `internal/compliance/src/zkc.rs`.
+
+#[cfg(test)]
+mod readiness_tests {
+    use super::*;
+
+    fn presence(
+        persistence: DependencyStatus,
+        coordinator: DependencyStatus,
+        lightning: DependencyStatus,
+    ) -> DependencyPresence {
+        DependencyPresence {
+            persistence,
+            coordinator,
+            lightning,
+            lightning_backend: match lightning {
+                DependencyStatus::Simulated => "simulated".to_string(),
+                DependencyStatus::Unconfigured => "unknown".to_string(),
+                _ => "production".to_string(),
+            },
+        }
+    }
+
+    fn required(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn ready_when_every_required_dependency_is_ok() {
+        let report = readiness_report(
+            &presence(
+                DependencyStatus::Ok,
+                DependencyStatus::Absent,
+                DependencyStatus::Ok,
+            ),
+            &required(&["persistence"]),
+        );
+        assert_eq!(report["status"], "ready");
+    }
+
+    #[test]
+    fn not_ready_when_a_required_dependency_is_absent() {
+        let report = readiness_report(
+            &presence(
+                DependencyStatus::Absent,
+                DependencyStatus::Ok,
+                DependencyStatus::Ok,
+            ),
+            &required(&["persistence"]),
+        );
+        assert_eq!(report["status"], "not_ready");
+        assert_eq!(report["checks"]["persistence"]["status"], "absent");
+        assert_eq!(report["checks"]["persistence"]["required"], true);
+    }
+
+    #[test]
+    fn simulated_lightning_is_reported_but_only_blocks_when_required() {
+        let presence = presence(
+            DependencyStatus::Ok,
+            DependencyStatus::Absent,
+            DependencyStatus::Simulated,
+        );
+        let optional = readiness_report(&presence, &required(&["persistence"]));
+        assert_eq!(optional["status"], "ready");
+        assert_eq!(optional["checks"]["lightning"]["status"], "simulated");
+        assert_eq!(optional["checks"]["lightning"]["backend"], "simulated");
+
+        let required_report = readiness_report(&presence, &required(&["lightning"]));
+        assert_eq!(required_report["status"], "not_ready");
+    }
+
+    #[test]
+    fn a_required_dependency_this_build_cannot_observe_is_not_ready() {
+        let report = readiness_report(
+            &presence(
+                DependencyStatus::Ok,
+                DependencyStatus::Ok,
+                DependencyStatus::Ok,
+            ),
+            &required(&["persistence", "postgres-replica"]),
+        );
+        assert_eq!(report["status"], "not_ready");
+    }
+
+    #[test]
+    fn unconfigured_lightning_is_never_ok() {
+        let report = readiness_report(
+            &presence(
+                DependencyStatus::Ok,
+                DependencyStatus::Absent,
+                DependencyStatus::Unconfigured,
+            ),
+            &required(&["lightning"]),
+        );
+        assert_eq!(report["checks"]["lightning"]["status"], "unconfigured");
+        assert_eq!(report["status"], "not_ready");
+    }
+
+    #[tokio::test]
+    async fn version_reports_build_identity_not_only_semver() {
+        let Json(body) = get_version().await;
+        assert_eq!(body["version"], conxian_core::VERSION);
+        for key in ["commit", "built_at", "dirty"] {
+            assert!(body.get(key).is_some(), "version response is missing {key}");
+        }
+        assert_eq!(body["service"], "conxian-gateway");
+    }
+
+    #[test]
+    fn build_identity_falls_back_to_unknown_without_env() {
+        assert_eq!(build_identity("CONXIAN_NOT_SET_ANYWHERE"), "unknown");
+    }
+}

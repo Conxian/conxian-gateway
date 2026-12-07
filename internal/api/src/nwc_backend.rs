@@ -42,6 +42,10 @@ impl NwcLightningBackend {
 
 #[async_trait]
 impl LightningBackend for NwcLightningBackend {
+    fn name(&self) -> &'static str {
+        "nwc"
+    }
+
     /// Issue an invoice for the client to pay (server-issues flow). The amount
     /// is bound by the server; the client pays the returned BOLT11.
     async fn create_invoice(
