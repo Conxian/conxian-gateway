@@ -27,8 +27,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use axum::{
+    body::Bytes,
     extract::{Path, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     Extension, Json,
 };
 use serde::{Deserialize, Serialize};
@@ -1008,21 +1009,84 @@ pub async fn get_limits(
     }
 }
 
-/// `POST /v1/tenants/{tenant_id}/keys` — rotate the active key.
+/// `POST /v1/tenants/{tenant_id}/keys` and `/keys/rotate` — rotate the active key.
+///
+/// Rotation revokes the key the caller is authenticating with, so the response
+/// states that plainly (`rotated`, `revoked_key_id`). A body is optional for
+/// compatibility, but a body that is present must carry `{"confirm": true}`:
+/// an ambiguous body is a validation failure, never an authentication one.
 pub async fn rotate_key(
     State(api): State<OnboardingApi>,
     Extension(ctx): Extension<TenantContext>,
     Path(tenant_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
 ) -> Result<Json<Value>, ApiError> {
+    // Validate the body before anything else: a malformed body must not be
+    // reported as 401, which would send the caller to rotate a credential that
+    // was never the problem.
+    if let Err(message) = validate_rotate_body(&headers, &body) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"message": message, "code": "VALIDATION_ERROR"})),
+        ));
+    }
     if !tenant_matches(&ctx, &tenant_id) {
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({"error": "tenant mismatch"})),
         ));
     }
+    let revoked_key_id = api
+        .service
+        .get(&tenant_id)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|record| record.key_id);
     match api.service.rotate_key(&tenant_id).await {
-        Ok(outcome) => Ok(Json(receipt_json(&outcome))),
+        Ok(outcome) => {
+            let mut v = receipt_json(&outcome);
+            v["rotated"] = json!(true);
+            v["revoked_key_id"] = json!(revoked_key_id);
+            Ok(Json(v))
+        }
         Err(e) => Err(e.into_error()),
+    }
+}
+
+/// Accepts an absent body (legacy callers) and `{"confirm": true}` (explicit
+/// intent). Everything else is a 400 with a field-level reason.
+fn validate_rotate_body(headers: &HeaderMap, body: &Bytes) -> Result<(), String> {
+    if body.is_empty() {
+        return Ok(());
+    }
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    if !content_type.starts_with("application/json") {
+        return Err("[body] expected application/json".to_string());
+    }
+    let value: Value = serde_json::from_slice(body)
+        .map_err(|e| format!("[body] invalid JSON: {e}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "[body] expected a JSON object".to_string())?;
+    if let Some(unknown) = object.keys().find(|k| *k != "confirm") {
+        return Err(format!("[body.{unknown}] unknown field"));
+    }
+    match object.get("confirm") {
+        Some(Value::Bool(true)) => Ok(()),
+        Some(Value::Bool(false)) => Err(
+            "[body.confirm] must be true: this call revokes the key you are authenticating with"
+                .to_string(),
+        ),
+        Some(_) => Err("[body.confirm] expected a boolean".to_string()),
+        None => Err(
+            "[body.confirm] required when a body is supplied; omit the body to rotate with legacy semantics"
+                .to_string(),
+        ),
     }
 }
 
