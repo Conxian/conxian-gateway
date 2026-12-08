@@ -230,6 +230,10 @@ pub fn configure_routes(
 
     let private_routes = Router::new()
         .route("/capabilities", get(crate::capabilities::get_capabilities))
+        // Installable/upgradeable module discovery and live rail health.
+        .route("/modules", get(crate::modules::list_modules))
+        .route("/modules/{name}", get(crate::modules::get_module))
+        .route("/rails/health", get(crate::modules::rails_health))
         .route("/metrics", get(handlers::get_metrics))
         .route(
             "/bitcoin/mempool/telemetry",
