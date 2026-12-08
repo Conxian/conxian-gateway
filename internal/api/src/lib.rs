@@ -26,6 +26,7 @@ pub mod metered_charge_store;
 pub mod metered_invoice;
 pub mod metered_usage_store;
 pub mod middleware;
+pub mod modules;
 pub mod mor_webhook;
 pub mod mor_webhook_store;
 pub mod nostr;
