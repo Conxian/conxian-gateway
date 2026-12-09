@@ -4,12 +4,12 @@
   "summary": {
     "router_blocks": 6,
     "mounted_operations": 133,
-    "openapi_paths": 35,
-    "openapi_operations": 37,
+    "openapi_paths": 37,
+    "openapi_operations": 39,
     "published_not_mounted": 0,
     "gated_operations": 13,
     "registered_not_live": 5,
-    "mounted_not_published": 79
+    "mounted_not_published": 77
   },
   "nests": [
     "/admin/v1",
@@ -126,16 +126,6 @@
     {
       "router": "managed_routes",
       "path": "/devices/{}/report",
-      "method": "post"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/nwc/relay",
-      "method": "post"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/rwa/machine/verify-revenue",
       "method": "post"
     },
     {
