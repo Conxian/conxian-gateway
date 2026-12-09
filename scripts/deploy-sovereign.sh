@@ -3,9 +3,9 @@
 # client- or operator-managed host running the gateway as a bare binary under
 # systemd. This is the self-managed lane described in docs/DEPLOY_MODES.md.
 #
-# It is NOT the managed production path. The managed gateway (Render
-# srv-<redacted> -> https://gateway.conxian.org) is deployed by
-# .github/workflows/deploy.yml. Never point a public hostname at a sovereign
+# It is NOT the managed production path. The managed gateway (DigitalOcean
+# droplet `conxian-gateway-node`, behind the Cloudflare Worker) is deployed by
+# .github/workflows/deploy-do.yml. Never point a public hostname at a sovereign
 # reference host.
 #
 # Usage:
