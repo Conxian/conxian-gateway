@@ -31,10 +31,13 @@
   **48317975885** and Lightning (on #1267) are green. The only remaining `disabled_manually`
   record is the orphaned `secret-resolution-probe` (no workflow file; GitHub returns 404 on
   delete).
-- **#1196 open.** `/openapi.json` is hand-written in `internal/api/src/discovery.rs` and covers
-  27 of 123 operations. The router has 131 `.route(` calls. Closing it needs a route registry
-  (or equivalent generator) shared by the router and the document, plus a CI count check.
-  Do not hand-edit the document to add routes; that is the defect #1196 records.
+- **#1196 open (public surface only).** `/openapi.json` covers **39 of 133** mounted operations.
+  The agent surface is generated from `internal/api/src/route_registry.rs`: the router mounts
+  via `mount_all` and `discovery.rs` calls `extend_openapi`. The remaining 77 are the private
+  institutional/admin/root surface; the owner decided they stay in private repositories for now
+  (private doc: `conxian-business/docs/api/PRIVATE_GATEWAY_SURFACE_2026_12_09.md`). Do not
+  publish private routes in the public document; migrate the remaining public operations to the
+  registry instead.
 - **#1193 closed.** Config-gated groups are no longer advertised as mounted.
 - **Verification:** `cargo clippy`, `cargo fmt --check`, `cargo test` and the workflow YAML
   parse check are the gates for any change here. Production deploy is `workflow_dispatch` only.
