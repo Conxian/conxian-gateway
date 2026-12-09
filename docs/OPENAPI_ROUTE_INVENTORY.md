@@ -11,30 +11,30 @@ the issue and does not generate the document.
 
 | Measure | Count |
 |---|---|
-| Mounted operations (router) | 133 |
-| Published operations (`/openapi.json`) | 31 |
-| Published paths | 29 |
-| Gated operations (`x-conxian-gated`) | 3 |
-| Registered but not live (`x-conxian-registered`) | 3 |
-| Mounted but not published | 97 |
+| Mounted operations (router + registry) | 133 |
+| Published operations (`/openapi.json`) | 37 |
+| Published paths | 35 |
+| Gated operations (`x-conxian-gated`) | 13 |
+| Registered but not live (`x-conxian-registered`) | 5 |
+| Mounted but not published | 79 |
 | Published but not mounted | 0 |
 
-The live liveness/readiness, protocol-fee meter, build-identity and `.well-known` discovery
-operations are now published. The card checkout routes are declared in
-`x-conxian-registered` with `status: registered, awaiting verification`; they are not
-advertised in `paths` until the rail is live. The Genesis Credits ledger remains in
-`x-conxian-gated`.
+The agent surface is now registry-driven. `internal/api/src/route_registry.rs` declares each
+route once; the router mounts it from `RouteSpec::build` and `discovery.rs` renders the same
+entry. Live agent operations are published; execution-disabled swaps and the card rail are
+declared in `x-conxian-registered`; payment control is declared in `x-conxian-gated` behind
+`PAYMENT_CONTROL_ENABLED`.
 
-The 97 remaining unpublished operations are listed in `docs/openapi-route-inventory.json`,
-grouped by router (`private_routes`, `managed_routes`, `alex_routes`, `bitflow_routes`,
-`admin_routes`, `public_routes`, `root`).
+The 79 remaining unpublished operations are listed in `docs/openapi-route-inventory.json`,
+grouped by router (`private_routes`, `managed_routes`, `admin_routes`, `root`, and the
+remaining public/agent surface).
 
 ## Next step
 
-Replace the hand-written `internal/api/src/discovery.rs` document with a route registry
-(method, path, operation id, summary, auth plane, config gate) shared by the router and the
-document, then publish the remaining public/agent operations and mark gated groups explicitly.
-Keep the `--check` guard so the document cannot drift again.
+Extend the same registry to the remaining 79 operations, starting with the public/agent
+surface and then the private institutional routes. Keep the `--check` guard and the
+`x-conxian-gated` / `x-conxian-registered` distinction so a mounted route is never advertised
+as a live promise by accident.
 
 ## Commands
 

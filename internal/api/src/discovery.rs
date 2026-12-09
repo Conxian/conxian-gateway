@@ -22,7 +22,7 @@ pub async fn get_openapi() -> Json<Value> {
 }
 
 fn openapi_document() -> Value {
-    json!({
+    let mut doc = json!({
         "openapi": "3.1.0",
         "info": {
             "title": "Conxian Gateway API",
@@ -459,18 +459,38 @@ fn openapi_document() -> Value {
                         { "method": "get", "path": "/api/v1/contributions/{contributor}", "operationId": "contributionSummary" },
                         { "method": "post", "path": "/api/v1/contributions/redeem", "operationId": "contributionRedeem" }
                     ]
+                },
+                {
+                    "name": "payment_control",
+                    "gate": "PAYMENT_CONTROL_ENABLED",
+                    "mounted": false,
+                    "note": "Maker-checker payment intents and reference-matched collections mount only when the operator enables payment control. Until then these operations are not served.",
+                    "operations": [
+                        { "method": "post", "path": "/api/v1/payments/intents", "operationId": "paymentIntentCreate" },
+                        { "method": "get", "path": "/api/v1/payments/intents/{id}", "operationId": "paymentIntentGet" },
+                        { "method": "post", "path": "/api/v1/payments/intents/{id}/submit", "operationId": "paymentIntentSubmit" },
+                        { "method": "post", "path": "/api/v1/payments/intents/{id}/approve", "operationId": "paymentIntentApprove" },
+                        { "method": "post", "path": "/api/v1/payments/intents/{id}/reject", "operationId": "paymentIntentReject" },
+                        { "method": "post", "path": "/api/v1/payments/intents/{id}/release", "operationId": "paymentIntentRelease" },
+                        { "method": "post", "path": "/api/v1/collections/references", "operationId": "collectionReferenceIssue" },
+                        { "method": "post", "path": "/api/v1/collections/inbound", "operationId": "collectionInboundRecord" },
+                        { "method": "get", "path": "/api/v1/collections/statement", "operationId": "collectionStatement" },
+                        { "method": "get", "path": "/api/v1/payments/journal", "operationId": "paymentJournal" }
+                    ]
                 }
             ]
         },
         "x-conxian-registered": {
-            "note": "Mounted but not part of the live public rail. The card checkout path is registered and awaiting provider verification; it is not advertised in `paths` until the rail is live.",
+            "note": "Mounted but not part of the live public rail. Card checkout is registered and awaiting provider verification; ALEX and Bitflow execution remain stably disabled. These operations are not advertised in `paths` until the rail is live.",
             "operations": [
                 { "method": "post", "path": "/api/v1/billing/paystack/checkout", "operationId": "paystackCheckout", "status": "registered, awaiting verification" },
                 { "method": "post", "path": "/api/v1/billing/paystack/claim", "operationId": "paystackClaim", "status": "registered, awaiting verification" },
                 { "method": "post", "path": "/api/v1/billing/paystack/recover", "operationId": "paystackRecover", "status": "registered, awaiting verification" }
             ]
         }
-    })
+    });
+    crate::route_registry::extend_openapi(&mut doc);
+    doc
 }
 
 /// x402 payment-discovery document.
@@ -593,17 +613,30 @@ mod tests {
         assert!(!paths.contains_key("/api/v1/billing/paystack/checkout"));
         assert!(!paths.contains_key("/api/v1/billing/paystack/claim"));
         assert!(!paths.contains_key("/api/v1/billing/paystack/recover"));
+        // Agent-surface routes mounted from the shared registry.
+        assert!(paths.contains_key("/api/v1/agent/account"));
+        assert!(paths.contains_key("/api/v1/agent/keys/rotate"));
+        assert!(paths.contains_key("/api/v1/agent/propose"));
+        assert!(paths.contains_key("/api/v1/alex/quote"));
+        assert!(paths.contains_key("/api/v1/alex/prepare"));
+        assert!(paths.contains_key("/api/v1/bitflow/prepare"));
+        // Execution remains stably disabled, so the swaps are registered.
+        assert!(!paths.contains_key("/api/v1/alex/swap"));
+        assert!(!paths.contains_key("/api/v1/bitflow/swap"));
         let gated = doc["x-conxian-gated"]["groups"]
             .as_array()
             .expect("gated groups");
-        assert_eq!(gated.len(), 1);
+        assert_eq!(gated.len(), 2);
         assert_eq!(gated[0]["gate"], "CONTRIBUTION_LEDGER_TOKEN");
         assert_eq!(gated[0]["mounted"], false);
         assert_eq!(gated[0]["operations"].as_array().unwrap().len(), 3);
+        assert_eq!(gated[1]["gate"], "PAYMENT_CONTROL_ENABLED");
+        assert_eq!(gated[1]["mounted"], false);
+        assert_eq!(gated[1]["operations"].as_array().unwrap().len(), 10);
         let registered = doc["x-conxian-registered"]["operations"]
             .as_array()
             .expect("registered operations");
-        assert_eq!(registered.len(), 3);
+        assert_eq!(registered.len(), 5);
         // Every referenced schema resolves.
         let schemas = doc["components"]["schemas"].as_object().unwrap();
         assert!(schemas.contains_key("Health"));
@@ -647,6 +680,41 @@ mod tests {
                 !paths.contains_key(path),
                 "{path} is registered but published in paths"
             );
+        }
+    }
+
+    #[test]
+    fn registry_entries_match_document() {
+        // The registry is the single source for these routes: a live entry is
+        // in `paths`, a registered entry is in `x-conxian-registered`.
+        let doc = openapi_document();
+        let paths = doc["paths"].as_object().expect("paths object");
+        let registered = doc["x-conxian-registered"]["operations"]
+            .as_array()
+            .expect("registered operations");
+        for spec in crate::route_registry::AGENT_SURFACE_ROUTES {
+            let published = paths
+                .get(&spec.openapi_path())
+                .and_then(|methods| methods.get(spec.method.as_str()))
+                .is_some();
+            assert_eq!(
+                published,
+                spec.is_published(),
+                "{} {} published state",
+                spec.method.as_str(),
+                spec.path
+            );
+            if !spec.is_published() {
+                assert!(
+                    registered.iter().any(|entry| {
+                        entry["path"] == spec.openapi_path()
+                            && entry["method"] == spec.method.as_str()
+                    }),
+                    "{} {} missing from x-conxian-registered",
+                    spec.method.as_str(),
+                    spec.path
+                );
+            }
         }
     }
 
