@@ -30,6 +30,9 @@ PATH_RE = re.compile(r'^\s{12}"(/[^"]+)":\s*\{', re.MULTILINE)
 METHOD_RE = re.compile(
     r'^\s{16}"(get|post|put|patch|delete|head|options)":\s*\{', re.MULTILINE
 )
+DECLARED_RE = re.compile(
+    r'"method":\s*"(get|post|put|patch|delete|head|options)"\s*,\s*"path":\s*"([^"]+)"'
+)
 PREFIXES = ("/admin/v1", "/api/v1")
 
 
@@ -87,9 +90,27 @@ def openapi_operations(source: str) -> list[dict]:
     return operations
 
 
+def declared_operations(
+    source: str, key: str, end_marker: str | None
+) -> set[tuple[str, str]]:
+    start = source.find(f'"{key}"')
+    if start == -1:
+        return set()
+    end = source.find(f'"{end_marker}"', start) if end_marker else len(source)
+    block = source[start:end]
+    return {
+        (relative(path), method.lower())
+        for method, path in DECLARED_RE.findall(block)
+    }
+
+
 def build_inventory() -> dict:
     routes, nests = router_routes(ROUTES_PATH.read_text())
-    published = openapi_operations(DISCOVERY_PATH.read_text())
+    discovery_source = DISCOVERY_PATH.read_text()
+    published = openapi_operations(discovery_source)
+    gated = declared_operations(discovery_source, "x-conxian-gated", "x-conxian-registered")
+    registered = declared_operations(discovery_source, "x-conxian-registered", None)
+    declared = gated | registered
 
     mounted = {(route["path"], route["method"]) for route in routes}
     published_set = {(operation["path"], operation["method"]) for operation in published}
@@ -99,7 +120,11 @@ def build_inventory() -> dict:
     seen = set()
     for route in routes:
         key = (route["router"], route["path"], route["method"])
-        if key in seen or (route["path"], route["method"]) in published_set:
+        if (
+            key in seen
+            or (route["path"], route["method"]) in published_set
+            or (route["path"], route["method"]) in declared
+        ):
             continue
         seen.add(key)
         unpublished.append(
@@ -115,11 +140,19 @@ def build_inventory() -> dict:
             "openapi_paths": len({operation["path"] for operation in published}),
             "openapi_operations": len(published_set),
             "published_not_mounted": len(published_not_mounted),
+            "gated_operations": len(gated),
+            "registered_not_live": len(registered),
             "mounted_not_published": len(unpublished),
         },
         "nests": nests,
         "published_not_mounted": [
             {"path": path, "method": method} for path, method in published_not_mounted
+        ],
+        "gated_operations": [
+            {"path": path, "method": method} for path, method in sorted(gated)
+        ],
+        "registered_not_live": [
+            {"path": path, "method": method} for path, method in sorted(registered)
         ],
         "mounted_not_published": sorted(
             unpublished, key=lambda item: (item["router"], item["path"], item["method"])
