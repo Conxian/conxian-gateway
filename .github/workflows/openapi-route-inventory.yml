@@ -1,0 +1,22 @@
+name: OpenAPI route inventory
+
+on:
+  pull_request:
+    paths:
+      - "internal/api/src/routes.rs"
+      - "internal/api/src/discovery.rs"
+      - "scripts/openapi_route_inventory.py"
+      - "docs/openapi-route-inventory.json"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    name: Route inventory
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the inventory is current and every published operation is mounted
+        run: python3 scripts/openapi_route_inventory.py --check
