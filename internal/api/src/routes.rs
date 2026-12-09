@@ -475,12 +475,8 @@ pub fn configure_routes(
         .route("/agent/verify", post(handlers::verify_attestation))
         .route("/agent/chains", get(handlers::list_supported_chains))
         // Metered customer operations moved off the admin router so a `cxn_agent_*`
-        // key can use them (gateway#1133). Same paths -> metering unchanged.
-        .route("/nwc/relay", post(handlers::nwc_relay_settle))
-        .route(
-            "/rwa/machine/verify-revenue",
-            post(handlers::verify_machine_rwa_revenue),
-        )
+        // key can use them (gateway#1133). Same paths -> metering unchanged; both
+        // are mounted from the shared registry below.
         .merge(crate::route_registry::mount_all(
             Router::new(),
             crate::route_registry::MANAGED_AGENT_ROUTES,
