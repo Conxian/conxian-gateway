@@ -37,6 +37,15 @@ inventory is `conxian-business/docs/api/PRIVATE_GATEWAY_SURFACE_2026_12_09.md`. 
 document stops at the public/agent surface. This inventory still measures the full router so
 drift remains visible.
 
+## Private draft
+
+The 77 unpublished rows have a private draft in
+`conxian-business/docs/api/private-gateway-openapi.json`. As of 2026-12-09 it carries 142
+component schemas: 60 typed operations and 17 raw XML/EDI operations, with no typed-reference or
+placeholder operations. Static schema conformance and 12 positive/negative schema journeys pass
+in `conxian-business/docs/api/qualification/private-gateway-schema-conformance.json`. No live
+HTTP journey or partner acceptance is recorded, so every operation remains `not-qualified`.
+
 ## Next step
 
 Migrate the remaining **public** operations into the same registry. Do not add the 77 private
