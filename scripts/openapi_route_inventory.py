@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ROUTES_PATH = ROOT / "internal/api/src/routes.rs"
 DISCOVERY_PATH = ROOT / "internal/api/src/discovery.rs"
+REGISTRY_PATH = ROOT / "internal/api/src/route_registry.rs"
 OUTPUT_PATH = ROOT / "docs/openapi-route-inventory.json"
 
 LET_RE = re.compile(r"^\s{4}let\s+(\w+)\s*=\s*Router::new\(\)", re.MULTILINE)
@@ -32,6 +33,10 @@ METHOD_RE = re.compile(
 )
 DECLARED_RE = re.compile(
     r'"method":\s*"(get|post|put|patch|delete|head|options)"\s*,\s*"path":\s*"([^"]+)"'
+)
+REGISTRY_RE = re.compile(
+    r'(get_route|post_route)!\(\s*\w+,\s*"([^"]+)".*?Availability::(Live|Registered)',
+    re.DOTALL,
 )
 PREFIXES = ("/admin/v1", "/api/v1")
 
@@ -104,16 +109,43 @@ def declared_operations(
     }
 
 
+def registry_operations() -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """Routes declared in the shared registry, split by availability."""
+    if not REGISTRY_PATH.exists():
+        return set(), set()
+    published = set()
+    registered = set()
+    for verb, path, availability in REGISTRY_RE.findall(REGISTRY_PATH.read_text()):
+        method = "get" if verb == "get_route" else "post"
+        key = (relative(path), method)
+        if availability == "Live":
+            published.add(key)
+        else:
+            registered.add(key)
+    return published, registered
+
+
 def build_inventory() -> dict:
     routes, nests = router_routes(ROUTES_PATH.read_text())
+    registry_published, registry_registered = registry_operations()
+    routes.extend(
+        {"router": "route_registry", "path": path, "method": method}
+        for path, method in sorted(registry_published | registry_registered)
+    )
     discovery_source = DISCOVERY_PATH.read_text()
     published = openapi_operations(discovery_source)
     gated = declared_operations(discovery_source, "x-conxian-gated", "x-conxian-registered")
-    registered = declared_operations(discovery_source, "x-conxian-registered", None)
+    registered = (
+        declared_operations(discovery_source, "x-conxian-registered", None)
+        | registry_registered
+    )
     declared = gated | registered
 
     mounted = {(route["path"], route["method"]) for route in routes}
-    published_set = {(operation["path"], operation["method"]) for operation in published}
+    published_set = {
+        (operation["path"], operation["method"]) for operation in published
+    } | registry_published
+    published_paths = {path for path, _ in published_set}
     published_not_mounted = sorted(published_set - mounted)
 
     unpublished = []
@@ -137,7 +169,7 @@ def build_inventory() -> dict:
         "summary": {
             "router_blocks": len({route["router"] for route in routes}),
             "mounted_operations": len(mounted),
-            "openapi_paths": len({operation["path"] for operation in published}),
+            "openapi_paths": len(published_paths),
             "openapi_operations": len(published_set),
             "published_not_mounted": len(published_not_mounted),
             "gated_operations": len(gated),

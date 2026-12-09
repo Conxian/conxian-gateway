@@ -2,14 +2,14 @@
   "generated_by": "scripts/openapi_route_inventory.py",
   "issue": "conxian-gateway#1196",
   "summary": {
-    "router_blocks": 7,
+    "router_blocks": 6,
     "mounted_operations": 133,
-    "openapi_paths": 29,
-    "openapi_operations": 31,
+    "openapi_paths": 35,
+    "openapi_operations": 37,
     "published_not_mounted": 0,
-    "gated_operations": 3,
-    "registered_not_live": 3,
-    "mounted_not_published": 97
+    "gated_operations": 13,
+    "registered_not_live": 5,
+    "mounted_not_published": 79
   },
   "nests": [
     "/admin/v1",
@@ -17,6 +17,18 @@
   ],
   "published_not_mounted": [],
   "gated_operations": [
+    {
+      "path": "/collections/inbound",
+      "method": "post"
+    },
+    {
+      "path": "/collections/references",
+      "method": "post"
+    },
+    {
+      "path": "/collections/statement",
+      "method": "get"
+    },
     {
       "path": "/contributions/award",
       "method": "post"
@@ -28,9 +40,41 @@
     {
       "path": "/contributions/{}",
       "method": "get"
+    },
+    {
+      "path": "/payments/intents",
+      "method": "post"
+    },
+    {
+      "path": "/payments/intents/{}",
+      "method": "get"
+    },
+    {
+      "path": "/payments/intents/{}/approve",
+      "method": "post"
+    },
+    {
+      "path": "/payments/intents/{}/reject",
+      "method": "post"
+    },
+    {
+      "path": "/payments/intents/{}/release",
+      "method": "post"
+    },
+    {
+      "path": "/payments/intents/{}/submit",
+      "method": "post"
+    },
+    {
+      "path": "/payments/journal",
+      "method": "get"
     }
   ],
   "registered_not_live": [
+    {
+      "path": "/alex/swap",
+      "method": "post"
+    },
     {
       "path": "/billing/paystack/checkout",
       "method": "post"
@@ -41,6 +85,10 @@
     },
     {
       "path": "/billing/paystack/recover",
+      "method": "post"
+    },
+    {
+      "path": "/bitflow/swap",
       "method": "post"
     }
   ],
@@ -58,96 +106,6 @@
     {
       "router": "admin_routes",
       "path": "/releases/request-approval",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/alex/prepare",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/alex/quote",
-      "method": "get"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/alex/swap",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/collections/inbound",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/collections/references",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/collections/statement",
-      "method": "get"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/payments/intents",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/payments/intents/{}",
-      "method": "get"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/payments/intents/{}/approve",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/payments/intents/{}/reject",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/payments/intents/{}/release",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/payments/intents/{}/submit",
-      "method": "post"
-    },
-    {
-      "router": "alex_routes",
-      "path": "/payments/journal",
-      "method": "get"
-    },
-    {
-      "router": "bitflow_routes",
-      "path": "/bitflow/prepare",
-      "method": "post"
-    },
-    {
-      "router": "bitflow_routes",
-      "path": "/bitflow/swap",
-      "method": "post"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/agent/account",
-      "method": "get"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/agent/keys/rotate",
-      "method": "post"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/agent/propose",
       "method": "post"
     },
     {
