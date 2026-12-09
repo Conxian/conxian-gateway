@@ -177,6 +177,26 @@ post_route!(
     Availability::Live,
 );
 
+post_route!(
+    AGENT_NWC_RELAY,
+    "/nwc/relay",
+    crate::handlers::nwc_relay_settle,
+    "agentNwcRelay",
+    "Relay an NWC payment and settle",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+);
+
+post_route!(
+    AGENT_RWA_VERIFY,
+    "/rwa/machine/verify-revenue",
+    crate::handlers::verify_machine_rwa_revenue,
+    "agentRwaVerifyRevenue",
+    "Verify machine RWA revenue",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+);
+
 get_route!(
     ALEX_QUOTE,
     "/alex/quote",
@@ -228,7 +248,13 @@ post_route!(
 );
 
 /// Routes mounted on the managed agent router (`/api/v1/agent/*`).
-pub const MANAGED_AGENT_ROUTES: &[RouteSpec] = &[AGENT_ACCOUNT, AGENT_KEYS_ROTATE, AGENT_PROPOSE];
+pub const MANAGED_AGENT_ROUTES: &[RouteSpec] = &[
+    AGENT_ACCOUNT,
+    AGENT_KEYS_ROTATE,
+    AGENT_PROPOSE,
+    AGENT_NWC_RELAY,
+    AGENT_RWA_VERIFY,
+];
 
 /// Routes mounted on the ALEX venue router.
 pub const ALEX_ROUTES: &[RouteSpec] = &[ALEX_QUOTE, ALEX_PREPARE, ALEX_SWAP];
@@ -241,6 +267,8 @@ pub const AGENT_SURFACE_ROUTES: &[RouteSpec] = &[
     AGENT_ACCOUNT,
     AGENT_KEYS_ROTATE,
     AGENT_PROPOSE,
+    AGENT_NWC_RELAY,
+    AGENT_RWA_VERIFY,
     ALEX_QUOTE,
     ALEX_PREPARE,
     ALEX_SWAP,

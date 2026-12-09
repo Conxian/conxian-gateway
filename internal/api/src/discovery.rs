@@ -579,7 +579,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn openapi_is_valid_31_and_lists_public_paths() {
+    fn openapi_is_valid_and_lists_public_paths() {
         let doc = openapi_document();
         assert_eq!(doc["openapi"], "3.1.0");
         let paths = doc["paths"].as_object().expect("paths object");
@@ -620,6 +620,8 @@ mod tests {
         assert!(paths.contains_key("/api/v1/alex/quote"));
         assert!(paths.contains_key("/api/v1/alex/prepare"));
         assert!(paths.contains_key("/api/v1/bitflow/prepare"));
+        assert!(paths.contains_key("/api/v1/nwc/relay"));
+        assert!(paths.contains_key("/api/v1/rwa/machine/verify-revenue"));
         // Execution remains stably disabled, so the swaps are registered.
         assert!(!paths.contains_key("/api/v1/alex/swap"));
         assert!(!paths.contains_key("/api/v1/bitflow/swap"));
