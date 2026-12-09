@@ -38,8 +38,10 @@
   (private doc: `conxian-business/docs/api/PRIVATE_GATEWAY_SURFACE_2026_12_09.md`). Do not
   publish private routes in the public document; migrate the remaining public operations to the
   registry instead. The private draft now has 60 typed and 17 raw operations with static schema
-  evidence; live journeys and partner acceptance remain missing, so every private operation stays
-  `not-qualified`.
+  evidence and 21 live non-production HTTP cases (7 positive, 8 negative, 5 JWT scope, 1 x402
+  fail-closed); a production tenant run, paid x402 journey and partner acceptance remain missing,
+  so every private operation stays `not-qualified`. Evidence:
+  `conxian-business/docs/api/PRIVATE_GATEWAY_QUALIFICATION_2026_12_09.md`.
 - **#1193 closed.** Config-gated groups are no longer advertised as mounted.
 - **Verification:** `cargo clippy`, `cargo fmt --check`, `cargo test` and the workflow YAML
   parse check are the gates for any change here. Production deploy is `workflow_dispatch` only.
