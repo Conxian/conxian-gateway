@@ -29,12 +29,20 @@ The 77 remaining unpublished operations are listed in `docs/openapi-route-invent
 grouped by router (`private_routes`, `managed_routes`, `admin_routes`, `root`, and the
 remaining public/agent surface).
 
+## Boundary
+
+The 77 unpublished rows are intentionally **not** published in `/openapi.json`. The owner
+decided the private institutional surface stays in private repositories for now; its private
+inventory is `conxian-business/docs/api/PRIVATE_GATEWAY_SURFACE_2026_12_09.md`. The public
+document stops at the public/agent surface. This inventory still measures the full router so
+drift remains visible.
+
 ## Next step
 
-Extend the same registry to the remaining 77 operations, starting with the private
-institutional routes. Keep the `--check` guard and the `x-conxian-gated` /
-`x-conxian-registered` distinction so a mounted route is never advertised as a live promise by
-accident.
+Migrate the remaining **public** operations into the same registry. Do not add the 77 private
+rows to the public document; they stay in the private inventory. Keep the `--check` guard and
+the `x-conxian-gated` / `x-conxian-registered` distinction so a mounted route is never
+advertised as a live promise by accident.
 
 ## Commands
 
