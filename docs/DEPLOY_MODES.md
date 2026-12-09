@@ -11,7 +11,7 @@ never an unowned duplicate.
 | Public host | `api.conxian-labs.com` and `gateway.conxian.org` (Cloudflare Worker `conxian-proxy` → droplet `:3000`) | The client's own hostname; the org reference instance is reachable only on its private `:3000` |
 | TLS / WAF | Cloudflare (proxied); the Worker → origin hop is HTTP on `:3000` | Client's perimeter |
 | Secrets | Droplet `/etc/conxian-gateway.env` | Client-held (`EnvironmentFile`, KMS/HSM) |
-| CD | `deploy.yml` smoke-checks the public surface; the binary is shipped with `scripts/deploy-sovereign.sh` | Client pipeline; `scripts/deploy-sovereign.sh` is the reference systemd path |
+| CD | `deploy-do.yml` builds on the runner, installs over SSH, restarts the unit, smoke-checks and publishes a manifest | Client pipeline; `scripts/deploy-sovereign.sh` is the reference systemd path |
 | Cost model | Conxian operates; billed as a managed tier | Client's own infrastructure cost |
 
 ## Canonical rule
@@ -58,7 +58,7 @@ The droplet runs the bare binary under systemd:
 
 The Cloudflare Worker `conxian-proxy` (routes `api.conxian-labs.com/*` and
 `gateway.conxian.org/*`) forwards to `http://gateway-origin.conxian-labs.com:3000`,
-a DNS-only A record for the droplet. `.github/workflows/deploy.yml` smoke-checks
+a DNS-only A record for the droplet. `.github/workflows/deploy-do.yml` smoke-checks
 `https://api.conxian-labs.com/api/v1/health`, `/api/v1/version` and
 `/api/v1/billing/balance`.
 

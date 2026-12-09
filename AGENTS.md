@@ -64,9 +64,11 @@ Before submitting changes:
 - **node-ci.yml**: TypeScript build + vitest across all Node workspaces.
 - **release.yml**: Tag-triggered, fail-closed GitHub Release with production Gateway archive, checksum manifest, CycloneDX 1.5 SBOM, SLSA provenance subjects, and protected publication job.
 - **container-init.yml**: startup preflight, conditional deploy-declaration guard, locked release image build, init/auth/state-ownership/restart smoke test. Re-enabled 2026-12-07 (#1201) after a stale step was removed; it must keep passing, not merely exist.
+- **liquid-e2e.yml**: Elements peg-in/peg-out harness; runs on PR/push to `dev`, `staged`, `main` and on dispatch.
+- **rgb-regtest-e2e.yml**: Bitcoin-signed RGB transition proof; runs on PR/push to `dev`, `staged`, `main` and on dispatch.
 - **deploy-do.yml**: the only path that changes production. Builds on the runner, installs the binary over SSH, restarts `conxian-gateway.service`, smoke-checks, and publishes the deployment manifest. `workflow_dispatch` only, so promotion to `main` does not deploy by itself.
 
 ### A disabled workflow is not a control
 A workflow left in `disabled_manually` produces no check run. In the UI it looks like a gate; in practice it reports nothing, so a red build can sit unnoticed for weeks — that is how `container-init.yml` failed five runs in a row before #1201. Either keep a workflow enabled and passing, or delete it and move what it checked somewhere that runs. Never treat a disabled workflow as coverage.
 
-Measured 2026-12-07 with `gh workflow list --all`, these remain `disabled_manually`: `Deploy Gateway` (deploy.yml, which triggers Render and has no services), `Lightning Adapter Verification`, `Liquid E2E`, `Create/Delete Branch for Pull Request`, `RGB Regtest E2E`, `secret-resolution-probe`. Each is tracked in #1252.
+Resolved 2026-12-09 (#1252): `deploy.yml` (stale Render trigger) and `neon_workflow.yml` (stock Neon branch helper) were deleted, so `deploy-do.yml` is the only path to production. `lightning-coverage.yml`, `liquid-e2e.yml` and `rgb-regtest-e2e.yml` were re-enabled and pass. `secret-resolution-probe` has no workflow file on `main` or `dev`; its orphaned `disabled_manually` record cannot be deleted with the available credentials (GitHub returns 404), so it is recorded here and is not treated as a control.
