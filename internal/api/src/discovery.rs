@@ -379,6 +379,67 @@ fn openapi_document() -> Value {
                     "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": { "description": "Usage/quota." } }
                 }
+            },
+            "/api/v1/health/live": {
+                "get": {
+                    "operationId": "healthLive",
+                    "summary": "Process liveness only",
+                    "security": [],
+                    "responses": { "200": { "description": "The process is running." } }
+                }
+            },
+            "/api/v1/health/ready": {
+                "get": {
+                    "operationId": "healthReady",
+                    "summary": "Dependency readiness; 503 when a required dependency is down",
+                    "security": [],
+                    "responses": {
+                        "200": { "description": "Every required dependency is ready." },
+                        "503": { "description": "At least one required dependency is down." }
+                    }
+                }
+            },
+            "/api/v1/billing/fee-report": {
+                "get": {
+                    "operationId": "feeReportGet",
+                    "summary": "Aggregated protocol-fee report",
+                    "security": [],
+                    "responses": { "200": { "description": "Aggregated fee records." } }
+                },
+                "post": {
+                    "operationId": "feeReportSubmit",
+                    "summary": "Submit a priced fee report after settlement",
+                    "security": [],
+                    "requestBody": {
+                        "required": true,
+                        "content": { "application/json": { "schema": { "type": "object" } } }
+                    },
+                    "responses": { "200": { "description": "Report accepted." } }
+                }
+            },
+            "/api/v1/version": {
+                "get": {
+                    "operationId": "getVersion",
+                    "summary": "Build identity (version, commit, built_at, dirty)",
+                    "security": [],
+                    "responses": { "200": { "description": "Build identity." } }
+                }
+            },
+            "/.well-known/api-catalog": {
+                "get": {
+                    "operationId": "apiCatalog",
+                    "summary": "RFC 9727 API catalog linkset",
+                    "security": [],
+                    "responses": { "200": { "description": "Linkset describing the gateway API." } }
+                }
+            },
+            "/.well-known/x402": {
+                "get": {
+                    "operationId": "x402Discovery",
+                    "summary": "x402 payment discovery for protected operations",
+                    "security": [],
+                    "responses": { "200": { "description": "Payable resources and price." } }
+                }
             }
         },
         // Config-gated groups are declared here rather than in `paths`. An
@@ -399,6 +460,14 @@ fn openapi_document() -> Value {
                         { "method": "post", "path": "/api/v1/contributions/redeem", "operationId": "contributionRedeem" }
                     ]
                 }
+            ]
+        },
+        "x-conxian-registered": {
+            "note": "Mounted but not part of the live public rail. The card checkout path is registered and awaiting provider verification; it is not advertised in `paths` until the rail is live.",
+            "operations": [
+                { "method": "post", "path": "/api/v1/billing/paystack/checkout", "operationId": "paystackCheckout", "status": "registered, awaiting verification" },
+                { "method": "post", "path": "/api/v1/billing/paystack/claim", "operationId": "paystackClaim", "status": "registered, awaiting verification" },
+                { "method": "post", "path": "/api/v1/billing/paystack/recover", "operationId": "paystackRecover", "status": "registered, awaiting verification" }
             ]
         }
     })
@@ -511,6 +580,19 @@ mod tests {
         assert!(!paths.contains_key("/api/v1/contributions/award"));
         assert!(!paths.contains_key("/api/v1/contributions/{contributor}"));
         assert!(!paths.contains_key("/api/v1/contributions/redeem"));
+        // The live liveness/readiness, fee-meter, build-identity and discovery
+        // operations are served, so they are published.
+        assert!(paths.contains_key("/api/v1/health/live"));
+        assert!(paths.contains_key("/api/v1/health/ready"));
+        assert!(paths.contains_key("/api/v1/billing/fee-report"));
+        assert!(paths.contains_key("/api/v1/version"));
+        assert!(paths.contains_key("/.well-known/api-catalog"));
+        assert!(paths.contains_key("/.well-known/x402"));
+        // The card checkout path is mounted but not part of the live public
+        // rail; it is declared registered, not published.
+        assert!(!paths.contains_key("/api/v1/billing/paystack/checkout"));
+        assert!(!paths.contains_key("/api/v1/billing/paystack/claim"));
+        assert!(!paths.contains_key("/api/v1/billing/paystack/recover"));
         let gated = doc["x-conxian-gated"]["groups"]
             .as_array()
             .expect("gated groups");
@@ -518,6 +600,10 @@ mod tests {
         assert_eq!(gated[0]["gate"], "CONTRIBUTION_LEDGER_TOKEN");
         assert_eq!(gated[0]["mounted"], false);
         assert_eq!(gated[0]["operations"].as_array().unwrap().len(), 3);
+        let registered = doc["x-conxian-registered"]["operations"]
+            .as_array()
+            .expect("registered operations");
+        assert_eq!(registered.len(), 3);
         // Every referenced schema resolves.
         let schemas = doc["components"]["schemas"].as_object().unwrap();
         assert!(schemas.contains_key("Health"));
@@ -544,6 +630,23 @@ mod tests {
                     "{path} is declared gated but published in paths"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn registered_routes_never_appear_in_paths() {
+        // A mounted-but-not-live path must not be advertised as served.
+        let doc = openapi_document();
+        let paths = doc["paths"].as_object().expect("paths object");
+        for op in doc["x-conxian-registered"]["operations"]
+            .as_array()
+            .expect("operations")
+        {
+            let path = op["path"].as_str().expect("path");
+            assert!(
+                !paths.contains_key(path),
+                "{path} is registered but published in paths"
+            );
         }
     }
 
