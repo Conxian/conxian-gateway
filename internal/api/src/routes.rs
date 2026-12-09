@@ -361,21 +361,19 @@ pub fn configure_routes(
     // ALEX remains private and bearer-authenticated, but its read-only quote,
     // unsigned preparation, and stably disabled execution surfaces are not a
     // paid/x402 capability boundary.
-    let alex_routes = Router::new()
-        .route("/alex/quote", get(handlers::get_alex_quote))
-        .route("/alex/prepare", post(handlers::prepare_alex_swap))
-        .route("/alex/swap", post(handlers::execute_alex_swap))
-        .layer(middleware::from_fn(move |req, next| {
-            auth_middleware(
-                req,
-                next,
-                token_for_alex.clone(),
-                policy_for_alex.clone(),
-                server_start,
-                token_ttl_seconds,
-            )
-        }))
-        .with_state(state.clone());
+    let alex_routes =
+        crate::route_registry::mount_all(Router::new(), crate::route_registry::ALEX_ROUTES)
+            .layer(middleware::from_fn(move |req, next| {
+                auth_middleware(
+                    req,
+                    next,
+                    token_for_alex.clone(),
+                    policy_for_alex.clone(),
+                    server_start,
+                    token_ttl_seconds,
+                )
+            }))
+            .with_state(state.clone());
 
     // Payment control (P16 maker-checker) and reference-matched collections
     // (P17). Off by default: the routes are mounted only when
@@ -445,20 +443,19 @@ pub fn configure_routes(
     // Bitflow is the second registered venue. Same posture as ALEX: bearer
     // authenticated, no paid/x402 boundary, preparation only, execution stably
     // disabled.
-    let bitflow_routes = Router::new()
-        .route("/bitflow/prepare", post(handlers::prepare_bitflow_swap))
-        .route("/bitflow/swap", post(handlers::execute_bitflow_swap))
-        .layer(middleware::from_fn(move |req, next| {
-            auth_middleware(
-                req,
-                next,
-                token_for_bitflow.clone(),
-                policy_for_bitflow.clone(),
-                server_start,
-                token_ttl_seconds,
-            )
-        }))
-        .with_state(state.clone());
+    let bitflow_routes =
+        crate::route_registry::mount_all(Router::new(), crate::route_registry::BITFLOW_ROUTES)
+            .layer(middleware::from_fn(move |req, next| {
+                auth_middleware(
+                    req,
+                    next,
+                    token_for_bitflow.clone(),
+                    policy_for_bitflow.clone(),
+                    server_start,
+                    token_ttl_seconds,
+                )
+            }))
+            .with_state(state.clone());
 
     // Managed SaaS Gateway subscriber surface (`/api/v1/agent/*`), bound to
     // https://api.conxian-labs.com/v1/agent in production. Multi-tenant keys or
@@ -472,26 +469,11 @@ pub fn configure_routes(
             get(crate::capabilities::get_capabilities),
         )
         .route("/agent/settle", post(handlers::settle_job_card))
-        // Proposal-only settlement (vision: external-settlement-proposal-only-tee).
-        // A customer holding a `cxn_agent_*` key submits an ISO 20022 payload with
-        // a TEE attestation + trust metadata and receives a SettlementProposal; the
-        // gateway proposes, it never executes funds movement. Same fail-closed path
-        // (`enforce_ingress_trust_policy` + `verify_tee_settlement_attestation`) as
-        // the admin-only `/iso20022/pacs008` ingress.
-        .route("/agent/propose", post(handlers::ingress_iso20022))
+        // Proposal-only settlement and self-service account/key rotation are
+        // mounted from the shared registry below, so the router and the
+        // discovery document cannot drift.
         .route("/agent/verify", post(handlers::verify_attestation))
         .route("/agent/chains", get(handlers::list_supported_chains))
-        // Self-service account and key rotation, authenticated by the managed
-        // key itself. Card tenants have no onboarding record, so rotation must
-        // go through the durable key store rather than the onboarding service.
-        .route(
-            "/agent/account",
-            get(crate::billing::managed_account_handler),
-        )
-        .route(
-            "/agent/keys/rotate",
-            post(crate::paystack_checkout::rotate_key_handler),
-        )
         // Metered customer operations moved off the admin router so a `cxn_agent_*`
         // key can use them (gateway#1133). Same paths -> metering unchanged.
         .route("/nwc/relay", post(handlers::nwc_relay_settle))
@@ -499,6 +481,10 @@ pub fn configure_routes(
             "/rwa/machine/verify-revenue",
             post(handlers::verify_machine_rwa_revenue),
         )
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::MANAGED_AGENT_ROUTES,
+        ))
         .layer(middleware::from_fn_with_state(
             managed_auth.clone(),
             managed_auth_middleware,
