@@ -203,6 +203,39 @@ fn is_payment_intent_action(path: &str, action: &str) -> bool {
     )
 }
 
+/// Matches `/modules/{name}` — one module detail, no trailing segment.
+fn is_module_detail(path: &str) -> bool {
+    let mut segments = path.strip_prefix('/').unwrap_or(path).split('/');
+    matches!(
+        (segments.next(), segments.next(), segments.next()),
+        (Some("modules"), Some(name), None) if !name.is_empty()
+    )
+}
+
+/// Matches `/billing/{action}/{tenant_id}` for usage and metered reads.
+fn is_billing_tenant_route(path: &str, action: &str) -> bool {
+    let mut segments = path.strip_prefix('/').unwrap_or(path).split('/');
+    matches!(
+        (segments.next(), segments.next(), segments.next(), segments.next()),
+        (Some("billing"), Some(act), Some(id), None) if act == action && !id.is_empty()
+    )
+}
+
+/// Matches `/billing/invoice/charge/{tenant_id}`.
+fn is_billing_invoice_charge(path: &str) -> bool {
+    let mut segments = path.strip_prefix('/').unwrap_or(path).split('/');
+    matches!(
+        (
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+        ),
+        (Some("billing"), Some("invoice"), Some("charge"), Some(id), None) if !id.is_empty()
+    )
+}
+
 /// Required M2M scope for every route protected by the private, admin, and ALEX
 /// bearer-auth middleware. Keep this matrix in sync with routes.rs. Returning
 /// None is an intentional deny-by-default for any new or unrecognised route.
@@ -210,13 +243,15 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
     let path = normalized_route_path(raw_path);
 
     match (method.as_str(), path) {
-        ("GET", "/capabilities" | "/state") => Some("read:admin"),
+        ("GET", "/capabilities" | "/state" | "/modules") => Some("read:admin"),
         ("GET", "/metrics") => Some("read:metrics"),
         ("GET", "/treasury/syi" | "/alex/quote") => Some("read:treasury"),
         ("GET", "/bitcoin/mempool/telemetry" | "/bitcoin/core/shadow-observation") => {
             Some("read:telemetry")
         }
-        ("GET", "/settlements/external" | "/chains/list") => Some("read:settlement"),
+        ("GET", "/settlements/external" | "/chains/list" | "/rails/health") => {
+            Some("read:settlement")
+        }
         ("GET", "/handoff/status") => Some("read:governance"),
 
         ("POST", "/releases/request-approval" | "/releases/decision") => Some("write:admin"),
@@ -226,6 +261,7 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
         ("POST", "/bounties/payouts/toggle") => Some("write:treasury"),
         ("POST", "/musig2/aggregate-keys") => Some("admin:secrets"),
         ("POST", "/a2p/otp" | "/a2p/verify") => Some("write:admin"),
+        ("POST", "/billing/invoice/charge-cycle") => Some("write:settlement"),
 
         // Payment control (P16) and reference-matched collections (P17).
         ("GET", "/payments/journal" | "/collections/statement") => Some("read:settlement"),
@@ -244,7 +280,18 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
         _ => None,
     }
     .or_else(|| {
-        if (method == Method::GET && (is_chain_route(path, "height") || is_payment_intent_id(path)))
+        if method == Method::GET && is_module_detail(path) {
+            Some("read:admin")
+        } else if method == Method::GET
+            && (is_billing_tenant_route(path, "usage") || is_billing_tenant_route(path, "metered"))
+        {
+            Some("read:settlement")
+        } else if method == Method::POST
+            && (is_billing_invoice_charge(path) || path == "/billing/invoice/charge-cycle")
+        {
+            Some("write:settlement")
+        } else if (method == Method::GET
+            && (is_chain_route(path, "height") || is_payment_intent_id(path)))
             || (method == Method::POST && is_chain_route(path, "verify"))
         {
             Some("read:settlement")
@@ -329,6 +376,11 @@ mod tests {
             ("GET", "/api/v1/bitcoin/mempool/telemetry"),
             ("GET", "/api/v1/bitcoin/core/shadow-observation"),
             ("GET", "/api/v1/state"),
+            ("GET", "/api/v1/modules"),
+            ("GET", "/api/v1/modules/example"),
+            ("GET", "/api/v1/rails/health"),
+            ("GET", "/api/v1/billing/usage/tenant_1"),
+            ("GET", "/api/v1/billing/metered/tenant_1"),
             ("GET", "/api/v1/treasury/syi"),
             ("POST", "/api/v1/verify"),
             ("POST", "/api/v1/identity/exchange"),
@@ -338,6 +390,8 @@ mod tests {
             ("POST", "/api/v1/fiat/webhook"),
             ("POST", "/api/v1/a2p/otp"),
             ("POST", "/api/v1/a2p/verify"),
+            ("POST", "/api/v1/billing/invoice/charge/tenant_1"),
+            ("POST", "/api/v1/billing/invoice/charge-cycle"),
             ("POST", "/api/v1/erp/sync"),
             ("POST", "/api/v1/settle"),
             ("POST", "/api/v1/iso20022/payment"),
@@ -488,6 +542,42 @@ mod tests {
             &Method::POST,
             "/api/v1/bounties/payouts/toggle"
         ));
+    }
+
+    #[test]
+    fn billing_and_module_routes_have_explicit_scopes() {
+        assert_eq!(
+            required_scope_for_request(&Method::GET, "/api/v1/modules"),
+            Some("read:admin")
+        );
+        assert_eq!(
+            required_scope_for_request(&Method::GET, "/api/v1/modules/example"),
+            Some("read:admin")
+        );
+        assert_eq!(
+            required_scope_for_request(&Method::GET, "/api/v1/rails/health"),
+            Some("read:settlement")
+        );
+        assert_eq!(
+            required_scope_for_request(&Method::GET, "/api/v1/billing/usage/tenant_1"),
+            Some("read:settlement")
+        );
+        assert_eq!(
+            required_scope_for_request(&Method::GET, "/api/v1/billing/metered/tenant_1"),
+            Some("read:settlement")
+        );
+        assert_eq!(
+            required_scope_for_request(&Method::POST, "/api/v1/billing/invoice/charge/tenant_1"),
+            Some("write:settlement")
+        );
+        assert_eq!(
+            required_scope_for_request(&Method::POST, "/api/v1/billing/invoice/charge-cycle"),
+            Some("write:settlement")
+        );
+        assert_eq!(
+            required_scope_for_request(&Method::POST, "/api/v1/billing/usage/tenant_1"),
+            None
+        );
     }
 
     #[test]
