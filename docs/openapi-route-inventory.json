@@ -4,16 +4,46 @@
   "summary": {
     "router_blocks": 7,
     "mounted_operations": 133,
-    "openapi_paths": 23,
-    "openapi_operations": 24,
+    "openapi_paths": 29,
+    "openapi_operations": 31,
     "published_not_mounted": 0,
-    "mounted_not_published": 110
+    "gated_operations": 3,
+    "registered_not_live": 3,
+    "mounted_not_published": 97
   },
   "nests": [
     "/admin/v1",
     "/api/v1"
   ],
   "published_not_mounted": [],
+  "gated_operations": [
+    {
+      "path": "/contributions/award",
+      "method": "post"
+    },
+    {
+      "path": "/contributions/redeem",
+      "method": "post"
+    },
+    {
+      "path": "/contributions/{}",
+      "method": "get"
+    }
+  ],
+  "registered_not_live": [
+    {
+      "path": "/billing/paystack/checkout",
+      "method": "post"
+    },
+    {
+      "path": "/billing/paystack/claim",
+      "method": "post"
+    },
+    {
+      "path": "/billing/paystack/recover",
+      "method": "post"
+    }
+  ],
   "mounted_not_published": [
     {
       "router": "admin_routes",
@@ -124,21 +154,6 @@
       "router": "managed_routes",
       "path": "/billing/mor/webhook",
       "method": "post"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/contributions/award",
-      "method": "post"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/contributions/redeem",
-      "method": "post"
-    },
-    {
-      "router": "managed_routes",
-      "path": "/contributions/{}",
-      "method": "get"
     },
     {
       "router": "managed_routes",
@@ -506,51 +521,6 @@
       "method": "post"
     },
     {
-      "router": "public_routes",
-      "path": "/billing/fee-report",
-      "method": "get"
-    },
-    {
-      "router": "public_routes",
-      "path": "/billing/fee-report",
-      "method": "post"
-    },
-    {
-      "router": "public_routes",
-      "path": "/billing/paystack/checkout",
-      "method": "post"
-    },
-    {
-      "router": "public_routes",
-      "path": "/billing/paystack/claim",
-      "method": "post"
-    },
-    {
-      "router": "public_routes",
-      "path": "/billing/paystack/recover",
-      "method": "post"
-    },
-    {
-      "router": "public_routes",
-      "path": "/health/live",
-      "method": "get"
-    },
-    {
-      "router": "public_routes",
-      "path": "/health/ready",
-      "method": "get"
-    },
-    {
-      "router": "root",
-      "path": "/.well-known/api-catalog",
-      "method": "get"
-    },
-    {
-      "router": "root",
-      "path": "/.well-known/x402",
-      "method": "get"
-    },
-    {
       "router": "root",
       "path": "/metrics",
       "method": "get"
@@ -558,11 +528,6 @@
     {
       "router": "root",
       "path": "/openapi.json",
-      "method": "get"
-    },
-    {
-      "router": "root",
-      "path": "/version",
       "method": "get"
     }
   ]

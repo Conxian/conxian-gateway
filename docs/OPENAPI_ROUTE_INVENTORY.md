@@ -12,21 +12,29 @@ the issue and does not generate the document.
 | Measure | Count |
 |---|---|
 | Mounted operations (router) | 133 |
-| Published operations (`/openapi.json`) | 24 |
-| Published paths | 23 |
-| Mounted but not published | 110 |
+| Published operations (`/openapi.json`) | 31 |
+| Published paths | 29 |
+| Gated operations (`x-conxian-gated`) | 3 |
+| Registered but not live (`x-conxian-registered`) | 3 |
+| Mounted but not published | 97 |
 | Published but not mounted | 0 |
 
-The 110 unpublished operations are listed in `docs/openapi-route-inventory.json`, grouped by
-router (`public_routes`, `private_routes`, `admin_routes`, `alex_routes`, `bitflow_routes`,
-`managed_routes`, `root`).
+The live liveness/readiness, protocol-fee meter, build-identity and `.well-known` discovery
+operations are now published. The card checkout routes are declared in
+`x-conxian-registered` with `status: registered, awaiting verification`; they are not
+advertised in `paths` until the rail is live. The Genesis Credits ledger remains in
+`x-conxian-gated`.
+
+The 97 remaining unpublished operations are listed in `docs/openapi-route-inventory.json`,
+grouped by router (`private_routes`, `managed_routes`, `alex_routes`, `bitflow_routes`,
+`admin_routes`, `public_routes`, `root`).
 
 ## Next step
 
 Replace the hand-written `internal/api/src/discovery.rs` document with a route registry
 (method, path, operation id, summary, auth plane, config gate) shared by the router and the
-document, then publish the public operations and mark gated groups explicitly. Keep the
-`--check` guard so the document cannot drift again.
+document, then publish the remaining public/agent operations and mark gated groups explicitly.
+Keep the `--check` guard so the document cannot drift again.
 
 ## Commands
 
