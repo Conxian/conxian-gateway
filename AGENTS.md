@@ -23,6 +23,22 @@
 - **Dependency**: `lib-conxian-core = { git = "https://github.com/Conxian/lib-conxian-core", rev = "f1b651967b3b9dcd67cc50745207bc556bf6f3a0" }` (exact full-SHA pin; the direct-source policy prohibits `tag` declarations)
 - **Rust toolchain**: 1.100.0 effective floor (workspace baseline; `rust-toolchain.toml`, `Cargo.toml` `rust-version`, and all CI workflows pin 1.100.0)
 
+## Phase 0 state — 2026-12-09
+
+- **#1252 closed.** `deploy.yml` (stale Render trigger) and `neon_workflow.yml` are deleted;
+  `deploy-do.yml` is the only documented path to production. `lightning-coverage`,
+  `liquid-e2e` and `rgb-regtest-e2e` are re-enabled; Liquid **48317969815**, RGB
+  **48317975885** and Lightning (on #1267) are green. The only remaining `disabled_manually`
+  record is the orphaned `secret-resolution-probe` (no workflow file; GitHub returns 404 on
+  delete).
+- **#1196 open.** `/openapi.json` is hand-written in `internal/api/src/discovery.rs` and covers
+  27 of 123 operations. The router has 131 `.route(` calls. Closing it needs a route registry
+  (or equivalent generator) shared by the router and the document, plus a CI count check.
+  Do not hand-edit the document to add routes; that is the defect #1196 records.
+- **#1193 closed.** Config-gated groups are no longer advertised as mounted.
+- **Verification:** `cargo clippy`, `cargo fmt --check`, `cargo test` and the workflow YAML
+  parse check are the gates for any change here. Production deploy is `workflow_dispatch` only.
+
 ## Architecture
 The `conxian_core` crate alias maps to `lib-conxian-core` v0.3.3 via Cargo.toml. Use `conxian_core::` as the import prefix throughout gateway code.
 
