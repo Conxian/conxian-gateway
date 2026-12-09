@@ -42,9 +42,12 @@ drift remains visible.
 The 77 unpublished rows have a private draft in
 `conxian-business/docs/api/private-gateway-openapi.json`. As of 2026-12-09 it carries 142
 component schemas: 60 typed operations and 17 raw XML/EDI operations, with no typed-reference or
-placeholder operations. Static schema conformance and 12 positive/negative schema journeys pass
-in `conxian-business/docs/api/qualification/private-gateway-schema-conformance.json`. No live
-HTTP journey or partner acceptance is recorded, so every operation remains `not-qualified`.
+placeholder operations. Static schema conformance, 12 positive/negative schema journeys and 21
+live non-production HTTP cases pass in
+`conxian-business/docs/api/qualification/private-gateway-schema-conformance.json` and
+`conxian-business/docs/api/qualification/private-gateway-live-journeys.json`. A production tenant
+run, a paid x402 journey and partner acceptance are still missing, so every operation remains
+`not-qualified`.
 
 ## Next step
 
