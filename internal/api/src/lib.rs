@@ -38,6 +38,7 @@ pub mod paystack_checkout;
 pub mod paystack_claim_store;
 pub mod protocol_fee;
 pub mod rate_limit;
+pub mod route_registry;
 pub mod routes;
 pub mod sentinel;
 pub mod shadow_observation;
