@@ -17,7 +17,7 @@
 //! unit-testable; the gateway adapts `TenantKeyRegistry` (key mint) and `FusionJwt`
 //! (token issue) behind those traits at wiring time.
 
-use crate::credit_ledger::{CreditLedger, PrepayQuote, Term};
+use crate::credit_ledger::{credit_expiry_seconds, CreditLedger, CustomerType, PrepayQuote, Term};
 use crate::tenant::TenantContext;
 use axum::extract::{Extension, Query};
 use serde::{Deserialize, Serialize};
@@ -26,7 +26,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEFAULT_INVOICE_EXPIRY_SECONDS: u64 = 3600;
 pub const DEFAULT_PERIOD_SECONDS: u64 = 30 * 24 * 3600;
-/// Prepaid credits carry forward 12 months, matching OpenAI/Anthropic expiry.
+/// Legacy 12-month commercial expiry. Purchased credits now use the CPA s63
+/// floor through `credit_ledger::credit_expiry_seconds`; this constant remains
+/// for the counsel-gated commercial exemption only.
 pub const CREDIT_EXPIRY_SECONDS: u64 = 365 * 24 * 3600;
 
 /// Sats-denominated subscription amounts. These mirror the only canonicalised
@@ -208,7 +210,13 @@ pub fn parse_term(label: Option<&str>) -> Result<Term, String> {
 /// Persists tenant credit balances. Injected so the orchestration is testable
 /// without a database; the gateway adapts this to a durable store later.
 pub trait CreditStore: Send + Sync {
-    fn grant(&self, tenant_id: &str, quote: &PrepayQuote, expires_at: u64) -> Result<(), String>;
+    fn grant(
+        &self,
+        tenant_id: &str,
+        quote: &PrepayQuote,
+        expires_at: u64,
+        customer_type: CustomerType,
+    ) -> Result<(), String>;
     /// Draws credits for a per-call charge, returning the remaining balance.
     /// Fails closed when the tenant has no ledger or insufficient credit.
     fn draw(&self, tenant_id: &str, amount_sats: u64, now: u64) -> Result<u64, String>;
@@ -233,8 +241,14 @@ pub trait CreditStore: Send + Sync {
 /// instance can be shared by the billing lane and the Genesis Credits
 /// redemption sink without duplicating state.
 impl<T: CreditStore + ?Sized> CreditStore for std::sync::Arc<T> {
-    fn grant(&self, tenant_id: &str, quote: &PrepayQuote, expires_at: u64) -> Result<(), String> {
-        (**self).grant(tenant_id, quote, expires_at)
+    fn grant(
+        &self,
+        tenant_id: &str,
+        quote: &PrepayQuote,
+        expires_at: u64,
+        customer_type: CustomerType,
+    ) -> Result<(), String> {
+        (**self).grant(tenant_id, quote, expires_at, customer_type)
     }
     fn draw(&self, tenant_id: &str, amount_sats: u64, now: u64) -> Result<u64, String> {
         (**self).draw(tenant_id, amount_sats, now)
@@ -277,11 +291,18 @@ impl Default for InMemoryCreditStore {
 }
 
 impl CreditStore for InMemoryCreditStore {
-    fn grant(&self, tenant_id: &str, quote: &PrepayQuote, expires_at: u64) -> Result<(), String> {
+    fn grant(
+        &self,
+        tenant_id: &str,
+        quote: &PrepayQuote,
+        expires_at: u64,
+        customer_type: CustomerType,
+    ) -> Result<(), String> {
         let mut map = self.ledgers.lock().map_err(|e| e.to_string())?;
         let ledger = map
             .entry(tenant_id.to_string())
-            .or_insert_with(|| CreditLedger::new(tenant_id, 0, expires_at));
+            .or_insert_with(|| CreditLedger::new(tenant_id, 0, expires_at, customer_type));
+        ledger.merge_customer_type(customer_type);
         ledger
             .grant(quote.total_credit_sats)
             .map_err(|e| e.to_string())
@@ -313,7 +334,7 @@ impl CreditStore for InMemoryCreditStore {
         let mut map = self.ledgers.lock().map_err(|e| e.to_string())?;
         let ledger = map
             .entry(tenant_id.to_string())
-            .or_insert_with(|| CreditLedger::new(tenant_id, 0, u64::MAX));
+            .or_insert_with(|| CreditLedger::new(tenant_id, 0, u64::MAX, CustomerType::Consumer));
         if granted.insert(idempotency_key.to_string()) {
             ledger.grant(amount_sats).map_err(|e| e.to_string())?;
         }
@@ -622,6 +643,7 @@ where
         tenant_id: &str,
         invoice_id: &str,
         term: Term,
+        customer_type: CustomerType,
     ) -> Result<SubscriptionActivation, BillingError> {
         self.issuer.validate_activation(tenant_id, plan.tier)?;
         let quote = self.quote(plan, term)?;
@@ -634,7 +656,12 @@ where
         }
         let expires_at = now_secs() + DEFAULT_PERIOD_SECONDS;
         self.credits
-            .grant(tenant_id, &quote, now_secs() + CREDIT_EXPIRY_SECONDS)
+            .grant(
+                tenant_id,
+                &quote,
+                now_secs() + credit_expiry_seconds(customer_type),
+                customer_type,
+            )
             .map_err(BillingError::Quote)?;
         let api_key = self
             .minter
@@ -838,6 +865,10 @@ pub struct VerifyRequest {
     pub invoice_id: String,
     #[serde(default)]
     pub term: Option<String>,
+    /// `consumer` (default) or `commercial`. Unknown values fail closed to
+    /// `consumer`; the commercial shorter-term path is counsel-gated.
+    #[serde(default)]
+    pub customer_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -900,8 +931,9 @@ pub(crate) async fn verify_handler(
         )
     })?;
     let term = parse_req_term(req.term.as_deref())?;
+    let customer_type = CustomerType::parse(req.customer_type.as_deref());
     let activation = billing_service()
-        .verify(plan, &req.tenant_id, &req.invoice_id, term)
+        .verify(plan, &req.tenant_id, &req.invoice_id, term, customer_type)
         .await
         .map_err(|e| {
             let status = if e == BillingError::ActivationUnavailable {
@@ -996,7 +1028,13 @@ mod tests {
             );
             assert_eq!(
                 service
-                    .verify(plan, tenant, "fixture-invoice", Term::Monthly)
+                    .verify(
+                        plan,
+                        tenant,
+                        "fixture-invoice",
+                        Term::Monthly,
+                        CustomerType::Consumer
+                    )
                     .await
                     .unwrap_err(),
                 BillingError::ActivationUnavailable
@@ -1056,6 +1094,7 @@ mod tests {
             tenant_id: String::new(),
             invoice_id: "fixture-never-looked-up".into(),
             term: Some("monthly".into()),
+            customer_type: None,
         }))
         .await
         .unwrap_err();
@@ -1179,7 +1218,13 @@ mod tests {
     async fn verify_settled_mints_key_and_jwt() {
         let s = svc(true, PLAN_PRO_AMOUNT_SATS);
         let act = s
-            .verify(PLAN_PRO, "tenant-1", "inv_1", Term::Monthly)
+            .verify(
+                PLAN_PRO,
+                "tenant-1",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
             .await
             .unwrap();
         assert_eq!(act.api_key, "cxn_agent_tenant-1");
@@ -1194,7 +1239,13 @@ mod tests {
         let annual_prepay = PLAN_INDIE_AMOUNT_SATS * 10;
         let s = svc(true, annual_prepay);
         let act = s
-            .verify(PLAN_INDIE, "tenant-1", "inv_1", Term::Annual)
+            .verify(
+                PLAN_INDIE,
+                "tenant-1",
+                "inv_1",
+                Term::Annual,
+                CustomerType::Consumer,
+            )
             .await
             .unwrap();
         assert_eq!(act.tier, "indie");
@@ -1206,7 +1257,13 @@ mod tests {
     async fn verify_unsettled_fails_closed() {
         let s = svc(false, PLAN_PRO_AMOUNT_SATS);
         let err = s
-            .verify(PLAN_PRO, "tenant-1", "inv_1", Term::Monthly)
+            .verify(
+                PLAN_PRO,
+                "tenant-1",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
             .await
             .unwrap_err();
         assert_eq!(err, BillingError::NotSettled);
@@ -1216,7 +1273,13 @@ mod tests {
     async fn verify_amount_mismatch_fails_closed() {
         let s = svc(true, PLAN_PRO_AMOUNT_SATS - 1);
         let err = s
-            .verify(PLAN_PRO, "tenant-1", "inv_1", Term::Monthly)
+            .verify(
+                PLAN_PRO,
+                "tenant-1",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, BillingError::AmountMismatch { .. }));
@@ -1240,7 +1303,7 @@ mod tests {
         let q =
             crate::credit_ledger::quote_commitment("indie", PLAN_INDIE_AMOUNT_SATS, Term::Annual)
                 .unwrap();
-        store.grant("t1", &q, 99).unwrap();
+        store.grant("t1", &q, 99, CustomerType::Consumer).unwrap();
         assert_eq!(store.balance("t1"), q.total_credit_sats);
         assert_eq!(store.balance("unknown"), 0);
         // Draw-down returns the remaining balance and fails closed on shortfall.
@@ -1248,6 +1311,21 @@ mod tests {
         assert_eq!(remaining, q.total_credit_sats - 1_000);
         assert!(store.draw("t1", u64::MAX, 1).is_err());
         assert!(store.draw("unknown", 1, 1).is_err());
+    }
+
+    #[test]
+    fn consumer_credit_grant_survives_past_two_years() {
+        let store = InMemoryCreditStore::new();
+        let q =
+            crate::credit_ledger::quote_commitment("indie", PLAN_INDIE_AMOUNT_SATS, Term::Monthly)
+                .unwrap();
+        let expires_at = credit_expiry_seconds(CustomerType::Consumer);
+        store
+            .grant("t1", &q, expires_at, CustomerType::Consumer)
+            .unwrap();
+        let two_years = 2 * 366 * 24 * 3600;
+        assert!(store.draw("t1", 1, two_years).is_ok());
+        assert!(store.draw("t1", 1, expires_at + 1).is_err());
     }
 
     #[test]
