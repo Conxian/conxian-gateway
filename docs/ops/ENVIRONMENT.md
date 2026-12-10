@@ -60,8 +60,15 @@ existing surface, not an activation: no key here is set to a live value by this 
 
 ## Fiat on-ramp providers (all disabled by default)
 
+`POST /api/v1/fiat/session` is restricted to Conxian-owned tenant IDs. The caller
+must send `X-Conxian-Tenant` and the value must appear in
+`FIAT_ALLOWED_TENANTS` (comma-separated). An empty allowlist denies every caller.
+Third-party tenants must use their own licensed PSP credentials; the shared
+adapters below are not a multi-tenant fallback.
+
 | Key | Consumer | Dev default | Notes |
 |---|---|---|---|
+| `FIAT_ALLOWED_TENANTS` | api (fiat) | empty | Comma-separated Conxian tenant IDs; empty denies all. |
 | `RAMP_MODE` / `RAMP_API_KEY` | api (fiat) | `disabled` / `sentinel_*` | API key is a **secret**. |
 | `STITCH_MODE` / `STITCH_CLIENT_ID` / `STITCH_CLIENT_SECRET` | api (Stitch) | `disabled` | Client secret is a **secret**. |
 | `OZOW_MODE` | api (Ozow) | `disabled` | |

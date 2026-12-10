@@ -208,6 +208,7 @@ fn create_test_app_with_lightning(lightning: Arc<LightningAdapter>) -> axum::Rou
         persistence: Some(persistence),
         bitcoin_core_shadow_observer: None,
         fiat,
+        fiat_allowed_tenants: Vec::new(),
         a2p: Some(a2p),
         identity,
         compliance,

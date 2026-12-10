@@ -219,6 +219,7 @@ async fn test_ingress_mbridge_api_route() {
         persistence: None,
         bitcoin_core_shadow_observer: None,
         fiat,
+        fiat_allowed_tenants: Vec::new(),
         a2p: Some(a2p),
         identity,
         compliance: compliance.clone(),
