@@ -1116,7 +1116,10 @@ mod tests {
                 InMemoryCreditStore::new(),
             );
             assert!(matches!(
-                service.subscribe(PLAN_INDIE, "", Term::Monthly).await.unwrap_err(),
+                service
+                    .subscribe(PLAN_INDIE, "", Term::Monthly)
+                    .await
+                    .unwrap_err(),
                 BillingError::InvalidInvoice(_)
             ));
         }
