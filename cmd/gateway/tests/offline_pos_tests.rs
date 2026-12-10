@@ -54,6 +54,7 @@ fn setup_app(
         persistence: None,
         bitcoin_core_shadow_observer: None,
         fiat,
+        fiat_allowed_tenants: Vec::new(),
         a2p: Some(a2p),
         identity,
         compliance,

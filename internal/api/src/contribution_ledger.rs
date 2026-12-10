@@ -16,8 +16,9 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 /// Credits expire this long after they are earned, so the ledger is a loyalty
-/// programme and not a store of speculative value.
-pub const CREDIT_TTL_SECONDS: u64 = 365 * 24 * 60 * 60;
+/// programme and not a store of speculative value. Three 366-day years keep the
+/// consumer pre-paid floor (CPA s63) even across leap years.
+pub const CREDIT_TTL_SECONDS: u64 = 3 * 366 * 24 * 60 * 60;
 
 /// A cap on credits that can be minted per contributor per period. Bounds the
 /// liability a single actor can accrue and discourages farming.

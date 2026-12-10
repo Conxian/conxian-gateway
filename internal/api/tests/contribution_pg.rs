@@ -15,7 +15,9 @@
 //!   --test contribution_pg -- --ignored
 //! ```
 
-use conxian_api::contribution_ledger::{ApplyOutcome, Contribution, ContributionStore, Redemption};
+use conxian_api::contribution_ledger::{
+    ApplyOutcome, Contribution, ContributionStore, Redemption, CREDIT_TTL_SECONDS,
+};
 use conxian_api::contribution_store::PgContributionStore;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
@@ -150,7 +152,7 @@ async fn pg_expiry_is_applied_only_once() {
     let pool = fixture_pool().await;
     let store = PgContributionStore::new(pool);
     let grant = |_: u64, _: &str| Ok(());
-    let later = 366 * 24 * 60 * 60;
+    let later = CREDIT_TTL_SECONDS + 1;
     // One award expires before `later`; a second is still live there, so the
     // redemption can proceed and the expired award must be deducted once.
     store
