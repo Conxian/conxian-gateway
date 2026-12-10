@@ -225,6 +225,7 @@ fn setup_app_with_lightning_and_persistence(
         persistence,
         bitcoin_core_shadow_observer,
         fiat,
+        fiat_allowed_tenants: vec!["tenant_test".to_string()],
         a2p: Some(a2p),
         identity,
         compliance,
@@ -1289,6 +1290,7 @@ async fn test_fiat_session_authorized() {
                 .method("POST")
                 .header("Authorization", format!("Bearer {}", TEST_TOKEN))
                 .header("x-402-payment", "proof-test")
+                .header("x-conxian-tenant", "tenant_test")
                 .header("Content-Type", "application/json")
                 .body(Body::from(serde_json::to_string(&payload).unwrap()))
                 .unwrap(),
@@ -1297,6 +1299,65 @@ async fn test_fiat_session_authorized() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_fiat_session_rejects_unknown_tenant() {
+    let state = Arc::new(RwLock::new(GatewayState::default()));
+    let app = setup_app(state);
+
+    let payload = json!({
+        "provider": "ramp",
+        "amount": 100.0,
+        "currency": "USD",
+        "wallet_address": "SP123"
+    });
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/fiat/session")
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", TEST_TOKEN))
+                .header("x-402-payment", "proof-test")
+                .header("x-conxian-tenant", "third_party")
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_string(&payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn test_fiat_session_rejects_missing_tenant() {
+    let state = Arc::new(RwLock::new(GatewayState::default()));
+    let app = setup_app(state);
+
+    let payload = json!({
+        "provider": "ramp",
+        "amount": 100.0,
+        "currency": "USD",
+        "wallet_address": "SP123"
+    });
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/fiat/session")
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", TEST_TOKEN))
+                .header("x-402-payment", "proof-test")
+                .header("Content-Type", "application/json")
+                .body(Body::from(serde_json::to_string(&payload).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

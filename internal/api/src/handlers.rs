@@ -381,9 +381,30 @@ pub async fn get_prometheus_metrics(State(state): State<AppState>) -> Response<S
 }
 
 pub async fn create_fiat_session(
+    headers: HeaderMap,
     State(state): State<AppState>,
     Json(payload): Json<crate::fiat::OnRampSessionRequest>,
 ) -> Result<Json<crate::fiat::OnRampSessionResponse>, (StatusCode, Json<Value>)> {
+    let tenant = headers
+        .get("x-conxian-tenant")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .unwrap_or_default();
+    if tenant.is_empty()
+        || !state
+            .fiat_allowed_tenants
+            .iter()
+            .any(|allowed| allowed == tenant)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "fiat_not_enabled_for_tenant",
+                "code": "fiat_not_enabled_for_tenant",
+                "detail": "Fiat on-ramp is restricted to Conxian-owned tenants. Third-party tenants must use their own licensed PSP credentials."
+            })),
+        ));
+    }
     match state.fiat.create_session(payload).await {
         Ok(res) => Ok(Json(res)),
         Err(e) => Err((

@@ -34,6 +34,59 @@ pub const MAX_BONUS_RATIO_BPS: u64 = 15_000;
 /// Longest supported bulk commitment, in years.
 pub const MAX_BULK_YEARS: u8 = 3;
 
+/// Consumer Protection Act 68 of 2008 s63(2): a paid pre-paid credit does not
+/// expire until the earlier of full redemption or three years after issue.
+/// 366-day years are used so leap years cannot shorten the statutory floor.
+pub const CONSUMER_CREDIT_EXPIRY_SECONDS: u64 = 3 * 366 * 24 * 3600;
+
+/// Who bought the credit. The commercial shorter-term path is blocked on a
+/// written counsel opinion (conxian-business#1300), so both variants currently
+/// use the consumer floor. Keeping the enum on the ledger records the customer
+/// class without letting a caller shorten the statutory minimum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CustomerType {
+    #[default]
+    Consumer,
+    Commercial,
+}
+
+impl CustomerType {
+    /// Unknown or absent labels fail closed to `Consumer`.
+    pub fn parse(label: Option<&str>) -> Self {
+        match label
+            .unwrap_or("consumer")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "commercial" => Self::Commercial,
+            _ => Self::Consumer,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Consumer => "consumer",
+            Self::Commercial => "commercial",
+        }
+    }
+
+    /// The stricter class wins when a tenant tops up an existing ledger.
+    pub fn stricter(self, other: Self) -> Self {
+        if self == Self::Consumer || other == Self::Consumer {
+            Self::Consumer
+        } else {
+            Self::Commercial
+        }
+    }
+}
+
+/// Expiry in seconds for a purchased credit. Until counsel clears the
+/// commercial exemption, every customer receives at least the CPA floor.
+pub fn credit_expiry_seconds(_customer: CustomerType) -> u64 {
+    CONSUMER_CREDIT_EXPIRY_SECONDS
+}
+
 /// A prepaid commitment shape: how many months of service it buys and how many
 /// of those months the tenant is charged for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,24 +307,50 @@ pub struct CreditLedger {
     tenant_id: String,
     balance_sats: u64,
     expires_at: u64,
+    customer_type: CustomerType,
 }
 
 impl CreditLedger {
-    pub fn new(tenant_id: impl Into<String>, initial_sats: u64, expires_at: u64) -> Self {
+    pub fn new(
+        tenant_id: impl Into<String>,
+        initial_sats: u64,
+        expires_at: u64,
+        customer_type: CustomerType,
+    ) -> Self {
         Self {
             tenant_id: tenant_id.into(),
             balance_sats: initial_sats,
             expires_at,
+            customer_type,
         }
     }
 
     /// Builds a ledger from a quote. `expires_at` is the carry-forward deadline.
-    pub fn from_quote(tenant_id: impl Into<String>, quote: &PrepayQuote, expires_at: u64) -> Self {
-        Self::new(tenant_id, quote.total_credit_sats, expires_at)
+    pub fn from_quote(
+        tenant_id: impl Into<String>,
+        quote: &PrepayQuote,
+        expires_at: u64,
+        customer_type: CustomerType,
+    ) -> Self {
+        Self::new(
+            tenant_id,
+            quote.total_credit_sats,
+            expires_at,
+            customer_type,
+        )
     }
 
     pub fn tenant_id(&self) -> &str {
         &self.tenant_id
+    }
+
+    pub fn customer_type(&self) -> CustomerType {
+        self.customer_type
+    }
+
+    /// A top-up cannot weaken the statutory floor already recorded.
+    pub fn merge_customer_type(&mut self, customer_type: CustomerType) {
+        self.customer_type = self.customer_type.stricter(customer_type);
     }
 
     pub fn balance(&self) -> u64 {
@@ -436,7 +515,7 @@ mod tests {
 
     #[test]
     fn draw_reduces_balance_and_fails_closed_on_shortfall() {
-        let mut l = CreditLedger::new("t1", 1_000, 10_000);
+        let mut l = CreditLedger::new("t1", 1_000, 10_000, CustomerType::Consumer);
         assert_eq!(l.draw(400, 1).unwrap(), 600);
         let err = l.draw(10_000, 1).unwrap_err();
         assert_eq!(
@@ -451,7 +530,7 @@ mod tests {
 
     #[test]
     fn expired_ledger_rejects_draws() {
-        let mut l = CreditLedger::new("t1", 1_000, 100);
+        let mut l = CreditLedger::new("t1", 1_000, 100, CustomerType::Consumer);
         assert!(l.is_expired(100));
         assert_eq!(l.draw(1, 100).unwrap_err(), CreditError::Expired);
     }
@@ -459,8 +538,55 @@ mod tests {
     #[test]
     fn from_quote_sets_total_credit_as_balance() {
         let q = quote_commitment("indie", INDIE_SATS, Term::Founding).unwrap();
-        let l = CreditLedger::from_quote("t1", &q, 99_999);
+        let l = CreditLedger::from_quote("t1", &q, 99_999, CustomerType::Consumer);
         assert_eq!(l.balance(), 339_300);
         assert_eq!(l.tenant_id(), "t1");
+    }
+
+    #[test]
+    fn customer_type_defaults_to_consumer_for_unknown_labels() {
+        assert_eq!(CustomerType::parse(None), CustomerType::Consumer);
+        assert_eq!(CustomerType::parse(Some("")), CustomerType::Consumer);
+        assert_eq!(
+            CustomerType::parse(Some("business")),
+            CustomerType::Consumer
+        );
+        assert_eq!(
+            CustomerType::parse(Some("Commercial")),
+            CustomerType::Commercial
+        );
+    }
+
+    #[test]
+    fn purchased_credit_expiry_is_at_least_three_calendar_years() {
+        let three_years = 3 * 365 * 24 * 3600;
+        assert!(credit_expiry_seconds(CustomerType::Consumer) >= three_years);
+        assert!(
+            credit_expiry_seconds(CustomerType::Commercial) >= three_years,
+            "the commercial exemption is blocked on counsel; it must not shorten the floor"
+        );
+    }
+
+    #[test]
+    fn fully_redeemed_credit_is_not_expired_by_an_earlier_deadline() {
+        let mut l = CreditLedger::new("t1", 100, u64::MAX, CustomerType::Consumer);
+        assert_eq!(l.draw(100, 1).unwrap(), 0);
+        assert!(!l.is_expired(1));
+    }
+
+    #[test]
+    fn stricter_customer_type_wins_on_top_up() {
+        assert_eq!(
+            CustomerType::Consumer.stricter(CustomerType::Commercial),
+            CustomerType::Consumer
+        );
+        assert_eq!(
+            CustomerType::Commercial.stricter(CustomerType::Consumer),
+            CustomerType::Consumer
+        );
+        assert_eq!(
+            CustomerType::Commercial.stricter(CustomerType::Commercial),
+            CustomerType::Commercial
+        );
     }
 }

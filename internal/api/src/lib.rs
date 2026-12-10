@@ -75,6 +75,8 @@ pub struct AppState {
     /// configured Bitcoin Core endpoint. It is not used by routing or fee decisions.
     pub bitcoin_core_shadow_observer: Option<Arc<dyn BitcoinCoreShadowObserver>>,
     pub fiat: Arc<FiatRouter>,
+    /// Tenant IDs allowed to use the shared fiat adapters. Empty denies all.
+    pub fiat_allowed_tenants: Vec<String>,
     pub a2p: Option<Arc<A2pRouter>>,
     pub identity: Arc<IdentityManager>,
     pub compliance: Arc<ZkcVerifier>,

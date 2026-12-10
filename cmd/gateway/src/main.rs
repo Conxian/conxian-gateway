@@ -452,6 +452,7 @@ async fn main() -> anyhow::Result<()> {
         persistence: Some(persistence.clone()),
         bitcoin_core_shadow_observer,
         fiat: fiat_router,
+        fiat_allowed_tenants: config.fiat_allowed_tenants.clone(),
         a2p: a2p_router,
         identity: identity_manager,
         compliance: zkc_verifier,

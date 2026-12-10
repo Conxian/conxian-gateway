@@ -228,6 +228,10 @@ pub struct Config {
     pub infobip_base_url: String,
     pub hmac_secret: String,
     pub fiat_webhook_secret: String,
+    /// Tenant IDs allowed to use the shared fiat adapters. Empty means the
+    /// fiat routes deny every caller (fail closed); third-party tenants must
+    /// bring their own licensed PSP credentials.
+    pub fiat_allowed_tenants: Vec<String>,
     pub settlement_ingress_secret: String,
     pub offline_queue_secret: String,
     pub rgb_mode: conxian_core::RolloutMode,
@@ -397,6 +401,13 @@ impl Config {
         } else {
             String::new()
         };
+        let fiat_allowed_tenants = env::var("FIAT_ALLOWED_TENANTS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|tenant| !tenant.is_empty())
+            .map(str::to_string)
+            .collect();
         let settlement_ingress_secret = Self::get_mandatory_env(
             "SETTLEMENT_INGRESS_SECRET",
             SETTLEMENT_INGRESS_SECRET_SENTINEL,
@@ -627,6 +638,7 @@ impl Config {
                 .unwrap_or_else(|_| "https://api.infobip.com".to_string()),
             hmac_secret,
             fiat_webhook_secret,
+            fiat_allowed_tenants,
             settlement_ingress_secret,
             offline_queue_secret,
             rgb_mode,
