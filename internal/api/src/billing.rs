@@ -154,6 +154,7 @@ pub enum BillingError {
     ActivationUnavailable,
     KeyMint(String),
     StrikeNotConfigured,
+    InvalidInvoice(String),
 }
 
 impl fmt::Display for BillingError {
@@ -187,6 +188,9 @@ impl fmt::Display for BillingError {
             Self::KeyMint(detail) => write!(f, "key minting failed: {detail}"),
             Self::StrikeNotConfigured => {
                 write!(f, "Strike invoice backend not configured (fail-closed)")
+            }
+            Self::InvalidInvoice(detail) => {
+                write!(f, "invoice backend returned an unusable invoice: {detail}")
             }
         }
     }
@@ -624,6 +628,16 @@ where
             .backend
             .create_invoice(quote.prepay_sats, DEFAULT_INVOICE_EXPIRY_SECONDS)
             .await?;
+        if invoice.invoice_id.trim().is_empty() || invoice.payment_request.trim().is_empty() {
+            return Err(BillingError::InvalidInvoice(
+                "missing invoice id or payment request".into(),
+            ));
+        }
+        if invoice.amount_sats == 0 {
+            return Err(BillingError::InvalidInvoice(
+                "invoice amount is zero".into(),
+            ));
+        }
         Ok(SubscribeInvoice {
             invoice_id: invoice.invoice_id,
             payment_request: invoice.payment_request,
@@ -1010,6 +1024,27 @@ mod tests {
         }
     }
 
+    struct FixtureInvoiceBackend {
+        payment_request: &'static str,
+        amount_sats: u64,
+    }
+
+    #[async_trait::async_trait]
+    impl InvoiceBackend for FixtureInvoiceBackend {
+        async fn create_invoice(&self, _: u64, _: u64) -> Result<Invoice, BillingError> {
+            Ok(Invoice {
+                invoice_id: "inv_fixture".into(),
+                payment_request: self.payment_request.into(),
+                amount_sats: self.amount_sats,
+                expires_at: 0,
+            })
+        }
+
+        async fn check_settled(&self, _: &str, _: u64) -> Result<bool, BillingError> {
+            Ok(true)
+        }
+    }
+
     #[tokio::test]
     async fn invalid_production_issuer_never_grants_credit_or_contacts_backend() {
         for (secret, tenant, plan) in [
@@ -1064,6 +1099,27 @@ mod tests {
                 .unwrap_err(),
             BillingError::NoInvoiceCreateUrl
         );
+    }
+
+    #[tokio::test]
+    async fn subscribe_rejects_an_unusable_invoice() {
+        for (payment_request, amount_sats) in [("", PLAN_INDIE.amount_sats), ("lnbc1u1p...", 0)] {
+            let service = LightningSubscriptionService::new(
+                FixtureInvoiceBackend {
+                    payment_request,
+                    amount_sats,
+                },
+                FixedMinter,
+                FusionTokenIssuer {
+                    fusion: crate::tenant::FusionJwt::new(Some("fixture-secret".into())),
+                },
+                InMemoryCreditStore::new(),
+            );
+            assert!(matches!(
+                service.subscribe(PLAN_INDIE, "", Term::Monthly).await.unwrap_err(),
+                BillingError::InvalidInvoice(_)
+            ));
+        }
     }
 
     #[tokio::test]
