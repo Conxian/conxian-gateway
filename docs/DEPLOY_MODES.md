@@ -59,7 +59,9 @@ The droplet runs the bare binary under systemd:
 A gateway has no Fedimint trust anchor until `FedimintAdapter::discover_federation`
 succeeds. `verify_state_proof` fails closed when no federation is configured;
 there is no production environment flag that enables a presence-only rehearsal
-path. The rehearsal path exists only in tests that supply an explicit federation
+path. The adapter does not read a `FEDIMINT_REHEARSAL` environment variable; a
+regression test sets it and confirms that proof verification still fails closed.
+The rehearsal path exists only in tests that supply an explicit federation
 configuration, so a proof cannot be accepted merely because it carries a
 non-empty `blinded_signature`.
 
