@@ -652,4 +652,23 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn fedimint_rehearsal_flag_cannot_enable_production_acceptance() {
+        std::env::set_var("FEDIMINT_REHEARSAL", "1");
+        let adapter = FedimintAdapter::new("bitcoin".into());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt
+            .block_on(adapter.verify_state_proof(serde_json::json!({
+                "blinded_signature": "deadbeef",
+                "mint_id": "fed1qnone"
+            })))
+            .unwrap();
+        std::env::remove_var("FEDIMINT_REHEARSAL");
+
+        assert!(
+            !result,
+            "a rehearsal environment flag must not create a production trust anchor"
+        );
+    }
 }
