@@ -54,6 +54,15 @@ The droplet runs the bare binary under systemd:
 - Listen `:3000`. Rollback keeps the previous binary at
   `/usr/local/bin/conxian-gateway.old.<ts>`.
 
+## Fedimint rehearsal invariant
+
+A gateway has no Fedimint trust anchor until `FedimintAdapter::discover_federation`
+succeeds. `verify_state_proof` fails closed when no federation is configured;
+there is no production environment flag that enables a presence-only rehearsal
+path. The rehearsal path exists only in tests that supply an explicit federation
+configuration, so a proof cannot be accepted merely because it carries a
+non-empty `blinded_signature`.
+
 ## Public edge (CI)
 
 The Cloudflare Worker `conxian-proxy` (routes `api.conxian-labs.com/*` and
