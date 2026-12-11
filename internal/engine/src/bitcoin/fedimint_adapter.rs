@@ -646,7 +646,10 @@ mod tests {
         ] {
             let rt = tokio::runtime::Runtime::new().unwrap();
             let result = rt.block_on(adapter.verify_state_proof(proof)).unwrap();
-            assert!(!result, "an adapter with no federation must reject every proof");
+            assert!(
+                !result,
+                "an adapter with no federation must reject every proof"
+            );
         }
     }
 }
