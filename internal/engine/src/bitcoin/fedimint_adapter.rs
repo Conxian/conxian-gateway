@@ -212,32 +212,35 @@ impl ChainAdapter for FedimintAdapter {
         let signature = proof_metadata["blinded_signature"].as_str().unwrap_or("");
 
         // G-FM1: Cryptographic blind signature verification against guardian pubkeys.
-        // If federation config is discovered, verify the signature against at least
-        // one guardian. Falls back to rehearsal-mode presence check if not configured.
-        if let Some(federation) = &self.federation {
-            if signature.is_empty() {
-                return Ok(false);
-            }
+        // No discovered federation means no trust anchor: fail closed. There is no
+        // production rehearsal flag and no presence-only acceptance path.
+        let Some(federation) = &self.federation else {
+            warn!(
+                chain = "fedimint",
+                "No federation configured; refusing to verify a Fedimint proof"
+            );
+            return Ok(false);
+        };
 
-            let msg = proof_metadata["mint_id"]
-                .as_str()
-                .unwrap_or("")
-                .as_bytes()
-                .to_vec();
-
-            let verified =
-                verify_fedimint_blind_signature(signature, &msg, &federation.guardian_pubkeys);
-            if !verified {
-                warn!(
-                    chain = "fedimint",
-                    "Blind signature verification failed against all guardians"
-                );
-            }
-            return Ok(verified);
+        if signature.is_empty() {
+            return Ok(false);
         }
 
-        // Rehearsal-mode: presence check only
-        Ok(!signature.is_empty())
+        let msg = proof_metadata["mint_id"]
+            .as_str()
+            .unwrap_or("")
+            .as_bytes()
+            .to_vec();
+
+        let verified =
+            verify_fedimint_blind_signature(signature, &msg, &federation.guardian_pubkeys);
+        if !verified {
+            warn!(
+                chain = "fedimint",
+                "Blind signature verification failed against all guardians"
+            );
+        }
+        Ok(verified)
     }
 }
 
@@ -630,5 +633,23 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let result = rt.block_on(adapter.verify_state_proof(proof)).unwrap();
         assert!(!result);
+    }
+
+    #[test]
+    fn fedimint_verify_state_proof_fails_closed_without_federation() {
+        let adapter = FedimintAdapter::new("bitcoin".into());
+
+        for proof in [
+            serde_json::json!({"blinded_signature": "deadbeef", "mint_id": "fed1qnone"}),
+            serde_json::json!({"blinded_signature": "", "mint_id": "fed1qnone"}),
+            serde_json::json!({}),
+        ] {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            let result = rt.block_on(adapter.verify_state_proof(proof)).unwrap();
+            assert!(
+                !result,
+                "an adapter with no federation must reject every proof"
+            );
+        }
     }
 }
