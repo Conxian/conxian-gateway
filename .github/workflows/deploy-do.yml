@@ -59,7 +59,17 @@ jobs:
           ref: ${{ inputs.ref || github.ref }}
 
       - name: Build the release binary
-        run: cargo build --release --locked --bin gateway
+        id: build
+        # No rust-cache on this path: option_env! values are not tracked as
+        # Cargo inputs, so a cached artifact could keep an older stamp.
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          export CONXIAN_GIT_COMMIT="${sha}"
+          export CONXIAN_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          export CONXIAN_GIT_DIRTY="false"
+          cargo build --release --locked --bin gateway
 
       - name: Read the workspace version
         id: version
@@ -127,6 +137,29 @@ jobs:
           echo "error: ${PUBLIC_BASE_URL}/api/v1/health did not return 200 within 150s" >&2
           exit 1
 
+      - name: Assert the deployed build identity
+        env:
+          EXPECTED_SHA: ${{ steps.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          body=$(curl -fsS --max-time 20 "${PUBLIC_BASE_URL}/api/v1/version")
+          echo "${body}"
+          commit=$(jq -r '.commit // empty' <<<"${body}")
+          built_at=$(jq -r '.built_at // empty' <<<"${body}")
+          dirty=$(jq -r '.dirty // empty' <<<"${body}")
+          if [[ "${commit}" != "${EXPECTED_SHA}" ]]; then
+            echo "error: /api/v1/version commit=${commit:-<missing>} does not match deployed ${EXPECTED_SHA}" >&2
+            exit 1
+          fi
+          if [[ -z "${built_at}" || "${built_at}" == "unknown" ]]; then
+            echo "error: /api/v1/version built_at is not stamped" >&2
+            exit 1
+          fi
+          if [[ "${dirty}" != "false" ]]; then
+            echo "error: /api/v1/version dirty=${dirty:-<missing>} for a CI build" >&2
+            exit 1
+          fi
+
       - name: Report the invoice backend state
         run: |
           set -euo pipefail
@@ -165,7 +198,7 @@ jobs:
           repo: ${{ github.repository }}
           service: gateway
           version: ${{ steps.version.outputs.value }}
-          commit-sha: ${{ github.sha }}
+          commit-sha: ${{ steps.build.outputs.sha }}
           trigger: manual
           artifact: target/release/gateway
           artifact-type: binary
