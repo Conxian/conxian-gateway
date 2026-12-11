@@ -146,7 +146,7 @@ jobs:
           echo "${body}"
           commit=$(jq -r '.commit // empty' <<<"${body}")
           built_at=$(jq -r '.built_at // empty' <<<"${body}")
-          dirty=$(jq -r '.dirty // empty' <<<"${body}")
+          dirty=$(jq -r '.dirty | tostring' <<<"${body}")
           if [[ "${commit}" != "${EXPECTED_SHA}" ]]; then
             echo "error: /api/v1/version commit=${commit:-<missing>} does not match deployed ${EXPECTED_SHA}" >&2
             exit 1
