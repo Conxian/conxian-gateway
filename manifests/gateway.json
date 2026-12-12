@@ -1,0 +1,19 @@
+{
+  "manifestVersion": "1.0.0",
+  "repo": "Conxian/conxian-gateway",
+  "version": "0.1.5",
+  "environment": "production",
+  "timestamp": "2026-12-12T08:41:07Z",
+  "commitSha": "560250147e9f77fe4749752d32f78f75437652c5",
+  "trigger": "manual",
+  "status": "succeeded",
+  "artifacts": [
+    {
+      "type": "binary",
+      "name": "conxian-gateway",
+      "reference": "/usr/local/bin/conxian-gateway",
+      "checksum": "fdc3a7801d7510e5f1aef1960f7cd5791505b9757a1ad3e055b9e5b4826c2c59"
+    }
+  ],
+  "verificationRef": "gateway.verification.json"
+}
