@@ -1,0 +1,40 @@
+name: Release Standard
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact release tag to (dry-)release
+        required: true
+        type: string
+      dry_run:
+        description: Build, SBOM, attest, and sign without publishing
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    uses: Conxian/.github/.github/workflows/release-standard.yml@46f78a3cbb9ee38232851aaeda95389b21836c24
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+      version: ${{ inputs.tag || github.ref_name }}
+      build_command: "cargo build --release --locked"
+      artifact_paths: "target/release/gateway"
+      manifest_files: "Cargo.toml CHANGELOG.md"
+      environment: ${{ github.event_name == 'workflow_dispatch' && 'copilot' || 'release' }}
+      setup_node: false
+      node_version: '20'
+      setup_rust: true
+      rust_toolchain: '1.100.0'
+      require_annotated_tag: ${{ github.event_name != 'workflow_dispatch' }}
+      require_changelog: true
+      dry_run: ${{ inputs.dry_run || false }}
