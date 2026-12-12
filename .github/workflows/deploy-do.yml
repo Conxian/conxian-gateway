@@ -14,6 +14,15 @@ name: Deploy Gateway (DigitalOcean)
 # credentials are absent, so it cannot report a deployment it did not perform.
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'internal/**'
+      - 'cmd/**'
+      - 'pkg/**'
+      - 'migrations/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
   workflow_dispatch:
     inputs:
       ref:
@@ -183,6 +192,26 @@ jobs:
             echo "::warning::subscriptions still fail closed: ${body}"
           fi
 
+      # A merged rail must not silently stay undeployed. This probe sends an
+      # invalid body so the handler rejects it before creating a claim:
+      # 400 = route mounted, 503 = mounted but not configured, 200 = configured.
+      # A 404 means the deployed binary predates the route and fails the deploy.
+      - name: Assert the Payfast checkout route is mounted
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/payfast_probe.json -w '%{http_code}' --max-time 15 \
+            -X POST "${PUBLIC_BASE_URL}/api/v1/billing/payfast/checkout" \
+            -H 'Content-Type: application/json' \
+            -d '{"tenant_id":"","email":"x"}' || true)
+          echo "Payfast checkout probe: HTTP ${code}"
+          if [[ "${code}" == "404" ]]; then
+            echo "::error::Payfast checkout route is missing from the deployed build" >&2
+            exit 1
+          fi
+          if [[ "${code}" != "400" && "${code}" != "503" && "${code}" != "200" ]]; then
+            echo "::warning::unexpected Payfast probe status ${code}" >&2
+          fi
+
       # The manifest records a checksum of the artifact. That digest is only meaningful if the
       # installed file is byte-identical to it, so compare the two rather than assume scp
       # preserved the bytes.
@@ -212,7 +241,7 @@ jobs:
           service: gateway
           version: ${{ steps.version.outputs.value }}
           commit-sha: ${{ steps.build.outputs.sha }}
-          trigger: manual
+          trigger: ${{ github.event_name == 'workflow_dispatch' && 'manual' || 'push' }}
           artifact: target/release/gateway
           artifact-type: binary
           artifact-name: conxian-gateway
