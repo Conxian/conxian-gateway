@@ -103,10 +103,12 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
 
-      # Dormant until the Payfast secrets exist. Writing from a 0600 temp file keeps
-      # the values out of the SSH command line; GitHub masks them in the log.
+      # Dormant until the operator sets the PAYFAST_DEPLOY repository variable to
+      # true after adding the secrets. `secrets` is not allowed in `if`.
+      # A 0600 temp file keeps the values out of the SSH command line; GitHub
+      # masks them in the log.
       - name: Apply Payfast configuration when present
-        if: ${{ secrets.PAYFAST_MERCHANT_ID != '' }}
+        if: ${{ vars.PAYFAST_DEPLOY == 'true' }}
         env:
           HOST: ${{ secrets.DO_DEPLOY_HOST }}
           USER: ${{ secrets.DO_DEPLOY_USER }}

@@ -52,10 +52,13 @@ secrets exist:
 
 The step replaces every existing `PAYFAST_*` line in `/etc/conxian-gateway.env`,
 writes the return/notify URLs and `PAYFAST_CHECKOUT_ENABLED=1`, then the normal
-preflight and restart run. The values are copied in a 0600 temp file, not on the
-SSH command line. Add the secrets, run `Deploy Gateway (DigitalOcean)`, and the
-route moves from `503` to `200` for a valid checkout. Use sandbox credentials only
-on a non-production host: a sandbox payment must never mint a production key.
+preflight and restart run. Set the repository variable `PAYFAST_DEPLOY=true`
+after adding the secrets; the step is skipped while the variable is unset
+(`secrets` cannot be used in an `if` expression). The values are copied in a
+0600 temp file, not on the SSH command line. Add the secrets and the variable,
+run `Deploy Gateway (DigitalOcean)`, and the route moves from `503` to `200` for
+a valid checkout. Use sandbox credentials only on a non-production host: a
+sandbox payment must never mint a production key.
 
 ## Signature rules
 
