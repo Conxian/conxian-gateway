@@ -26,6 +26,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_API_BASE: &str = "https://api.paystack.co";
+const CHECKOUT_ENABLED_ENV: &str = "PAYSTACK_CHECKOUT_ENABLED";
 
 /// Durable key store, set once by `init_managed_store`. Managed-key rotation
 /// uses it so a card tenant (which has no onboarding record) can rotate
@@ -105,6 +106,24 @@ pub enum CheckoutMode {
     Subscription,
     OneOff,
     Unconfigured,
+}
+
+fn parse_flag(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+/// Card checkout is opt-in. Settlement is not qualified yet, so a configured
+/// Paystack key must not be enough to take money for a product that cannot
+/// settle. The operator enables this only after the settlement gate is
+/// qualified (Business #2299).
+pub fn checkout_enabled() -> bool {
+    std::env::var(CHECKOUT_ENABLED_ENV)
+        .ok()
+        .map(|value| parse_flag(&value))
+        .unwrap_or(false)
 }
 
 #[derive(Debug, Deserialize)]
@@ -391,6 +410,12 @@ pub(crate) async fn checkout_handler(
             "card checkout has neither a plan code nor an amount".to_string(),
         ));
     }
+    if !checkout_enabled() {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "card checkout is not enabled until settlement is qualified".to_string(),
+        ));
+    }
 
     // The return page needs a one-time claim to obtain a key the browser can
     // actually see. Without the durable claim store, taking a card payment would
@@ -660,6 +685,16 @@ mod tests {
         assert_eq!(body["amount"], 400_000);
         assert_eq!(body["metadata"]["grant"], "oneoff");
         assert!(body.get("plan").is_none());
+    }
+
+    #[test]
+    fn checkout_flag_requires_an_explicit_truthy_value() {
+        for value in ["1", "true", "TRUE", "yes", "on", " true "] {
+            assert!(parse_flag(value), "{value} should enable checkout");
+        }
+        for value in ["", "0", "false", "no", "off", "enabled"] {
+            assert!(!parse_flag(value), "{value} should not enable checkout");
+        }
     }
 
     #[test]
