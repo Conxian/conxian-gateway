@@ -31,49 +31,62 @@ pub const DEFAULT_PERIOD_SECONDS: u64 = 30 * 24 * 3600;
 /// for the counsel-gated commercial exemption only.
 pub const CREDIT_EXPIRY_SECONDS: u64 = 365 * 24 * 3600;
 
-/// Sats-denominated subscription amounts. These mirror the only canonicalised
-/// sats prices (`lib-conxian-core/src/billing.rs` `nexus::PRO_UPGRADE_SATS` /
-/// `ENTERPRISE_UPGRADE_SATS`); no new pricing is invented here.
+/// Sats-denominated floors for each plan. These mirror the canonicalised sats
+/// prices in `lib-conxian-core/src/billing.rs`; when a USD target and a declared
+/// reference are configured, `/billing/quote` derives the charged sats from the
+/// target and that quote is authoritative (the constants stay unchanged).
 pub const PLAN_STARTER_AMOUNT_SATS: u64 = 0;
-pub const PLAN_INDIE_AMOUNT_SATS: u64 = 37_700; // ~$29 (ADR-009 Indie)
-pub const PLAN_BUSINESS_AMOUNT_SATS: u64 = 128_000; // ~$99 (ADR-009 Business)
+pub const PLAN_INDIE_AMOUNT_SATS: u64 = 37_700; // legacy floor; USD quote is authoritative
+pub const PLAN_BUSINESS_AMOUNT_SATS: u64 = 128_000; // legacy floor; USD quote is authoritative
 pub const PLAN_PRO_AMOUNT_SATS: u64 = 100_000; // legacy alias -> Business
 pub const PLAN_ENTERPRISE_AMOUNT_SATS: u64 = 1_000_000;
 
-/// A subscription plan. Sats-denominated (Lightning-native), so no fiat->sats
-/// conversion is required for the first-revenue lane.
+/// Declared USD targets per plan, in cents. `None` means no fixed USD price:
+/// free (starter) or custom (enterprise).
+pub const PLAN_INDIE_USD_CENTS: Option<u64> = Some(2_900);
+pub const PLAN_BUSINESS_USD_CENTS: Option<u64> = Some(9_900);
+
+/// A subscription plan. `amount_sats` is the canonical sats floor. When the plan
+/// has a USD target and a reference is configured, the quote derives sats from
+/// the target and the quote is authoritative.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SubscriptionPlan {
     pub id: &'static str,
     pub amount_sats: u64,
     pub tier: &'static str,
+    pub usd_cents: Option<u64>,
 }
 
 pub const PLAN_PRO: SubscriptionPlan = SubscriptionPlan {
     id: "pro",
     amount_sats: PLAN_PRO_AMOUNT_SATS,
     tier: "pro",
+    usd_cents: PLAN_BUSINESS_USD_CENTS,
 };
 pub const PLAN_ENTERPRISE: SubscriptionPlan = SubscriptionPlan {
     id: "enterprise",
     amount_sats: PLAN_ENTERPRISE_AMOUNT_SATS,
     tier: "enterprise",
+    usd_cents: None,
 };
 
 pub const PLAN_STARTER: SubscriptionPlan = SubscriptionPlan {
     id: "starter",
     amount_sats: PLAN_STARTER_AMOUNT_SATS,
     tier: "starter",
+    usd_cents: None,
 };
 pub const PLAN_INDIE: SubscriptionPlan = SubscriptionPlan {
     id: "indie",
     amount_sats: PLAN_INDIE_AMOUNT_SATS,
     tier: "indie",
+    usd_cents: PLAN_INDIE_USD_CENTS,
 };
 pub const PLAN_BUSINESS: SubscriptionPlan = SubscriptionPlan {
     id: "business",
     amount_sats: PLAN_BUSINESS_AMOUNT_SATS,
     tier: "business",
+    usd_cents: PLAN_BUSINESS_USD_CENTS,
 };
 
 pub fn plan_by_id(id: &str) -> Option<SubscriptionPlan> {
@@ -85,6 +98,86 @@ pub fn plan_by_id(id: &str) -> Option<SubscriptionPlan> {
         "enterprise" => Some(PLAN_ENTERPRISE),
         _ => None,
     }
+}
+
+/// Default volatility buffer applied on top of the declared USD target.
+pub const DEFAULT_PRICE_BUFFER_BPS: u64 = 300;
+/// How long a quote and its rate lock remain valid.
+pub const QUOTE_TTL_SECONDS: u64 = 900;
+
+/// How sats are derived for plans that carry a USD target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PricingMode {
+    /// Use the canonical sats floor (tests and explicit opt-out).
+    Legacy,
+    /// Derive sats from the USD target at the declared reference plus buffer.
+    Usd {
+        reference_cents_per_btc: u64,
+        buffer_bps: u64,
+    },
+    /// A USD target exists but no reference is configured: fail closed.
+    Unavailable,
+}
+
+impl PricingMode {
+    /// Read `BILLING_BTC_USD_REFERENCE` (USD per BTC, decimals allowed) and
+    /// `BILLING_PRICE_BUFFER_BPS` (default 300). A missing or invalid reference
+    /// yields `Unavailable`, never a guessed rate.
+    pub fn from_env() -> Self {
+        let buffer_bps = std::env::var("BILLING_PRICE_BUFFER_BPS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(DEFAULT_PRICE_BUFFER_BPS);
+        match std::env::var("BILLING_BTC_USD_REFERENCE")
+            .ok()
+            .as_deref()
+            .and_then(parse_usd_per_btc_cents)
+        {
+            Some(reference_cents_per_btc) => Self::Usd {
+                reference_cents_per_btc,
+                buffer_bps,
+            },
+            None => Self::Unavailable,
+        }
+    }
+}
+
+/// Parse a USD-per-BTC string ("45914", "45914.00", "$45,914.00") to cents.
+pub fn parse_usd_per_btc_cents(raw: &str) -> Option<u64> {
+    let cleaned = raw.trim().trim_start_matches('$').replace(',', "");
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (whole, frac) = match cleaned.split_once('.') {
+        Some((w, f)) => (w, f),
+        None => (cleaned.as_str(), ""),
+    };
+    let whole: u64 = whole.parse().ok()?;
+    let mut frac_digits: String = frac.chars().take(2).collect();
+    while frac_digits.len() < 2 {
+        frac_digits.push('0');
+    }
+    let frac: u64 = frac_digits.parse().ok()?;
+    let cents = whole.checked_mul(100)?.checked_add(frac)?;
+    (cents > 0).then_some(cents)
+}
+
+/// Sats for a USD target at a reference rate plus buffer, rounded up so the
+/// business is never short-changed by truncation.
+pub fn sats_for_usd_cents(
+    usd_cents: u64,
+    reference_cents_per_btc: u64,
+    buffer_bps: u64,
+) -> Option<u64> {
+    if reference_cents_per_btc == 0 {
+        return None;
+    }
+    let numerator = (usd_cents as u128)
+        .checked_mul(10_000u128.checked_add(buffer_bps as u128)?)?
+        .checked_mul(100_000_000u128)?;
+    let denominator = (reference_cents_per_btc as u128).checked_mul(10_000u128)?;
+    let sats = numerator.checked_add(denominator - 1)? / denominator;
+    u64::try_from(sats).ok()
 }
 
 /// A Lightning invoice returned by the invoice backend.
@@ -131,6 +224,12 @@ pub struct QuoteResponse {
     pub prepay_sats: u64,
     pub total_credit_sats: u64,
     pub bonus_ratio_bps: u64,
+    /// USD target for the plan in cents (0 when the plan has no fixed USD price).
+    pub monthly_usd_cents: u64,
+    /// Declared reference rate in USD cents per BTC (0 when unconfigured).
+    pub fx_rate_usd_per_btc: u64,
+    /// Unix seconds after which this quote and its rate lock are void.
+    pub quote_expires_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,6 +254,7 @@ pub enum BillingError {
     KeyMint(String),
     StrikeNotConfigured,
     InvalidInvoice(String),
+    PricingUnavailable,
 }
 
 impl fmt::Display for BillingError {
@@ -192,6 +292,10 @@ impl fmt::Display for BillingError {
             Self::InvalidInvoice(detail) => {
                 write!(f, "invoice backend returned an unusable invoice: {detail}")
             }
+            Self::PricingUnavailable => write!(
+                f,
+                "billing USD reference not configured (set BILLING_BTC_USD_REFERENCE); fail-closed"
+            ),
         }
     }
 }
@@ -586,6 +690,9 @@ impl InvoiceBackend for HttpInvoiceBackend {
     }
 }
 
+/// Process-local rate locks keyed by invoice id.
+type QuoteLocks = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, LockedQuote>>>;
+
 /// Orchestrates subscribe -> verify. Backend, key mint, token issue and credit
 /// store are injected so the logic is testable without a real Lightning node.
 pub struct LightningSubscriptionService<B, M, T, C> {
@@ -593,6 +700,17 @@ pub struct LightningSubscriptionService<B, M, T, C> {
     minter: M,
     issuer: T,
     credits: C,
+    pricing: PricingMode,
+    /// Written when the invoice is created so a later rate move cannot
+    /// invalidate a paid invoice.
+    locks: QuoteLocks,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LockedQuote {
+    plan_id: &'static str,
+    monthly_sats: u64,
+    term: Term,
 }
 
 impl<B, M, T, C> LightningSubscriptionService<B, M, T, C>
@@ -608,12 +726,117 @@ where
             minter,
             issuer,
             credits,
+            pricing: PricingMode::Legacy,
+            locks: std::sync::Arc::default(),
         }
     }
 
-    fn quote(&self, plan: SubscriptionPlan, term: Term) -> Result<PrepayQuote, BillingError> {
-        crate::credit_ledger::quote_commitment(plan.id, plan.amount_sats, term)
+    /// Override how sats are derived for plans that carry a USD target.
+    pub fn with_pricing(mut self, pricing: PricingMode) -> Self {
+        self.pricing = pricing;
+        self
+    }
+
+    fn monthly_sats(&self, plan: SubscriptionPlan) -> Result<u64, BillingError> {
+        let Some(target) = plan.usd_cents else {
+            return Ok(plan.amount_sats);
+        };
+        match self.pricing {
+            PricingMode::Legacy => Ok(plan.amount_sats),
+            PricingMode::Unavailable => Err(BillingError::PricingUnavailable),
+            PricingMode::Usd {
+                reference_cents_per_btc,
+                buffer_bps,
+            } => sats_for_usd_cents(target, reference_cents_per_btc, buffer_bps)
+                .ok_or(BillingError::PricingUnavailable),
+        }
+    }
+
+    fn quote_for_monthly(
+        &self,
+        plan: SubscriptionPlan,
+        term: Term,
+        monthly_sats: u64,
+    ) -> Result<PrepayQuote, BillingError> {
+        crate::credit_ledger::quote_commitment(plan.id, monthly_sats, term)
             .map_err(|e| BillingError::Quote(e.to_string()))
+    }
+
+    fn quote(&self, plan: SubscriptionPlan, term: Term) -> Result<PrepayQuote, BillingError> {
+        let monthly_sats = self.monthly_sats(plan)?;
+        self.quote_for_monthly(plan, term, monthly_sats)
+    }
+
+    /// Read-only quote including the USD target, reference rate and expiry.
+    pub fn quote_response(
+        &self,
+        plan: SubscriptionPlan,
+        term: Term,
+    ) -> Result<QuoteResponse, BillingError> {
+        let quote = self.quote(plan, term)?;
+        let fx_rate_usd_per_btc = match self.pricing {
+            PricingMode::Usd {
+                reference_cents_per_btc,
+                ..
+            } => reference_cents_per_btc,
+            _ => 0,
+        };
+        Ok(QuoteResponse {
+            plan: plan.id.to_string(),
+            monthly_sats: quote.monthly_sats,
+            term: term.label().to_string(),
+            service_months: quote.service_months,
+            paid_months: quote.paid_months,
+            prepay_sats: quote.prepay_sats,
+            total_credit_sats: quote.total_credit_sats,
+            bonus_ratio_bps: quote.bonus_ratio_bps,
+            monthly_usd_cents: plan.usd_cents.unwrap_or(0),
+            fx_rate_usd_per_btc,
+            quote_expires_at: now_secs() + QUOTE_TTL_SECONDS,
+        })
+    }
+
+    fn lock_quote(
+        &self,
+        invoice_id: &str,
+        plan: SubscriptionPlan,
+        term: Term,
+        quote: &PrepayQuote,
+    ) -> Result<(), BillingError> {
+        let mut locks = self
+            .locks
+            .lock()
+            .map_err(|_| BillingError::Quote("rate lock store poisoned".into()))?;
+        locks.insert(
+            invoice_id.to_string(),
+            LockedQuote {
+                plan_id: plan.id,
+                monthly_sats: quote.monthly_sats,
+                term,
+            },
+        );
+        Ok(())
+    }
+
+    fn locked_monthly_sats(
+        &self,
+        invoice_id: &str,
+        plan: SubscriptionPlan,
+        term: Term,
+    ) -> Result<Option<u64>, BillingError> {
+        let locks = self
+            .locks
+            .lock()
+            .map_err(|_| BillingError::Quote("rate lock store poisoned".into()))?;
+        let Some(lock) = locks.get(invoice_id) else {
+            return Ok(None);
+        };
+        if lock.plan_id != plan.id || lock.term != term {
+            return Err(BillingError::InvalidInvoice(
+                "verify plan/term does not match the locked invoice".into(),
+            ));
+        }
+        Ok(Some(lock.monthly_sats))
     }
 
     pub async fn subscribe(
@@ -638,6 +861,7 @@ where
                 "invoice amount is zero".into(),
             ));
         }
+        self.lock_quote(&invoice.invoice_id, plan, term, &quote)?;
         Ok(SubscribeInvoice {
             invoice_id: invoice.invoice_id,
             payment_request: invoice.payment_request,
@@ -660,7 +884,12 @@ where
         customer_type: CustomerType,
     ) -> Result<SubscriptionActivation, BillingError> {
         self.issuer.validate_activation(tenant_id, plan.tier)?;
-        let quote = self.quote(plan, term)?;
+        // Prefer the amount locked when the invoice was created so a rate move
+        // between subscribe and verify cannot invalidate a paid invoice.
+        let quote = match self.locked_monthly_sats(invoice_id, plan, term)? {
+            Some(monthly_sats) => self.quote_for_monthly(plan, term, monthly_sats)?,
+            None => self.quote(plan, term)?,
+        };
         let settled = self
             .backend
             .check_settled(invoice_id, quote.prepay_sats)
@@ -859,9 +1088,10 @@ fn billing_service() -> &'static std::sync::Arc<BillingService> {
         let minter = StoreKeyMinter::new(crate::routes::mor_key_store_from_env());
         let issuer = FusionTokenIssuer::from_env();
         let credits = shared_credit_store().clone();
-        std::sync::Arc::new(LightningSubscriptionService::new(
-            backend, minter, issuer, credits,
-        ))
+        std::sync::Arc::new(
+            LightningSubscriptionService::new(backend, minter, issuer, credits)
+                .with_pricing(PricingMode::from_env()),
+        )
     })
 }
 
@@ -904,18 +1134,15 @@ pub(crate) async fn quote_handler(
         )
     })?;
     let term = parse_req_term(req.term.as_deref())?;
-    let quote = crate::credit_ledger::quote_commitment(plan.id, plan.amount_sats, term)
-        .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e.to_string()))?;
-    Ok(axum::Json(QuoteResponse {
-        plan: plan.id.to_string(),
-        monthly_sats: plan.amount_sats,
-        term: term.label().to_string(),
-        service_months: quote.service_months,
-        paid_months: quote.paid_months,
-        prepay_sats: quote.prepay_sats,
-        total_credit_sats: quote.total_credit_sats,
-        bonus_ratio_bps: quote.bonus_ratio_bps,
-    }))
+    let quote = billing_service().quote_response(plan, term).map_err(|e| {
+        let status = if e == BillingError::PricingUnavailable {
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            axum::http::StatusCode::BAD_REQUEST
+        };
+        (status, e.to_string())
+    })?;
+    Ok(axum::Json(quote))
 }
 
 pub(crate) async fn subscribe_handler(
@@ -950,7 +1177,10 @@ pub(crate) async fn verify_handler(
         .verify(plan, &req.tenant_id, &req.invoice_id, term, customer_type)
         .await
         .map_err(|e| {
-            let status = if e == BillingError::ActivationUnavailable {
+            let status = if matches!(
+                e,
+                BillingError::ActivationUnavailable | BillingError::PricingUnavailable
+            ) {
                 axum::http::StatusCode::SERVICE_UNAVAILABLE
             } else {
                 axum::http::StatusCode::PAYMENT_REQUIRED
@@ -1520,5 +1750,143 @@ mod tests {
         let key = minter.mint("tenant-9", "indie", u64::MAX).await.unwrap();
         assert!(key.starts_with("cxn_agent_"));
         assert_eq!(key.len(), "cxn_agent_".len() + 32);
+    }
+
+    // -- USD-target quote and rate lock (gateway#1242) ----------------------
+
+    #[test]
+    fn parses_declared_usd_reference_to_cents() {
+        assert_eq!(parse_usd_per_btc_cents("45914"), Some(4_591_400));
+        assert_eq!(parse_usd_per_btc_cents("45914.5"), Some(4_591_450));
+        assert_eq!(parse_usd_per_btc_cents("$45,914.00"), Some(4_591_400));
+        assert_eq!(parse_usd_per_btc_cents(" 45914.999 "), Some(4_591_499));
+        assert_eq!(parse_usd_per_btc_cents(""), None);
+        assert_eq!(parse_usd_per_btc_cents("abc"), None);
+        assert_eq!(parse_usd_per_btc_cents("0"), None);
+    }
+
+    #[test]
+    fn usd_target_converts_to_sats_with_buffer_and_rounds_up() {
+        // At $45,914 with a 300 bps buffer the issue targets are ~65,057 and
+        // ~222,090 sats; we round up so the business is never short-changed.
+        assert_eq!(
+            sats_for_usd_cents(PLAN_INDIE_USD_CENTS.unwrap(), 4_591_400, 300),
+            Some(65_057)
+        );
+        assert_eq!(
+            sats_for_usd_cents(PLAN_BUSINESS_USD_CENTS.unwrap(), 4_591_400, 300),
+            Some(222_090)
+        );
+        assert_eq!(sats_for_usd_cents(1, 3, 0), Some(33_333_334));
+        assert_eq!(sats_for_usd_cents(100, 0, 300), None);
+    }
+
+    fn usd_svc(
+        rate_cents_per_btc: u64,
+        buffer_bps: u64,
+        backend_amount: u64,
+        settled: bool,
+    ) -> LightningSubscriptionService<MockBackend, FixedMinter, FixedIssuer, InMemoryCreditStore>
+    {
+        LightningSubscriptionService::new(
+            MockBackend {
+                settled,
+                amount: backend_amount,
+            },
+            FixedMinter,
+            FixedIssuer,
+            InMemoryCreditStore::new(),
+        )
+        .with_pricing(PricingMode::Usd {
+            reference_cents_per_btc: rate_cents_per_btc,
+            buffer_bps,
+        })
+    }
+
+    #[test]
+    fn quote_response_carries_usd_target_rate_and_expiry() {
+        let s = usd_svc(4_591_400, 300, 0, false);
+        let q = s.quote_response(PLAN_INDIE, Term::Monthly).unwrap();
+        assert_eq!(q.plan, "indie");
+        assert_eq!(q.monthly_sats, 65_057);
+        assert_eq!(q.monthly_usd_cents, 2_900);
+        assert_eq!(q.fx_rate_usd_per_btc, 4_591_400);
+        assert!(q.quote_expires_at >= now_secs());
+        // The pre-existing field keeps its shape and is still populated.
+        assert_eq!(q.prepay_sats, 65_057);
+    }
+
+    #[test]
+    fn missing_reference_fails_closed_for_usd_targets() {
+        let s = LightningSubscriptionService::new(
+            NoBackendCalls,
+            FixedMinter,
+            FixedIssuer,
+            InMemoryCreditStore::new(),
+        )
+        .with_pricing(PricingMode::Unavailable);
+        assert_eq!(
+            s.quote_response(PLAN_INDIE, Term::Monthly).unwrap_err(),
+            BillingError::PricingUnavailable
+        );
+        assert_eq!(
+            s.quote_response(PLAN_BUSINESS, Term::Monthly).unwrap_err(),
+            BillingError::PricingUnavailable
+        );
+        // Plans without a USD target keep their canonical sats amount.
+        let enterprise = s.quote_response(PLAN_ENTERPRISE, Term::Monthly).unwrap();
+        assert_eq!(enterprise.monthly_sats, PLAN_ENTERPRISE_AMOUNT_SATS);
+        assert_eq!(enterprise.fx_rate_usd_per_btc, 0);
+    }
+
+    #[tokio::test]
+    async fn verify_uses_the_locked_amount_when_the_rate_moves() {
+        let rate_a = 4_591_400; // $45,914
+        let locked = sats_for_usd_cents(PLAN_INDIE_USD_CENTS.unwrap(), rate_a, 300).unwrap();
+        let mut s = usd_svc(rate_a, 300, locked, true);
+        let inv = s
+            .subscribe(PLAN_INDIE, "tenant-lock", Term::Monthly)
+            .await
+            .unwrap();
+        assert_eq!(inv.amount_sats, locked);
+
+        // Rate halves between subscribe and verify. A recompute would expect
+        // roughly double the locked amount and the backend would reject it;
+        // the invoice's locked amount must win.
+        s.pricing = PricingMode::Usd {
+            reference_cents_per_btc: rate_a / 2,
+            buffer_bps: 300,
+        };
+        let act = s
+            .verify(
+                PLAN_INDIE,
+                "tenant-lock",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
+            .await
+            .unwrap();
+        assert_eq!(act.tier, "indie");
+        assert_eq!(s.balance("tenant-lock"), locked);
+    }
+
+    #[tokio::test]
+    async fn verify_rejects_a_locked_invoice_for_a_different_plan_or_term() {
+        let s = usd_svc(4_591_400, 300, 65_057, true);
+        s.subscribe(PLAN_INDIE, "tenant-lock", Term::Monthly)
+            .await
+            .unwrap();
+        let err = s
+            .verify(
+                PLAN_BUSINESS,
+                "tenant-lock",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, BillingError::InvalidInvoice(_)));
     }
 }
