@@ -4,6 +4,10 @@ Status: verified against Paystack's official documentation, 2026-12-12.
 Decision: use Paystack's hosted checkout for the first wallet release. No gateway
 code change is required; activation is a Paystack Dashboard and domain task.
 
+> Payfast also supports Apple Pay and Google Pay on its hosted page. While the
+> Paystack account is pending, enable the wallets in the Payfast dashboard and use
+> the Payfast rail; see `docs/PAYFAST_SANDBOX.md`.
+
 ## Why this path
 
 Paystack supports both wallets and exposes them inside the hosted checkout. The

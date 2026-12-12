@@ -9,8 +9,8 @@ Date: 2026-12-12
 |---|---|---|
 | Paystack | Implemented, opt-in | `internal/api/src/paystack_checkout.rs`, `mor_webhook.rs` |
 | Payfast | Implemented, sandbox-first, opt-in (PR #1351) | `internal/api/src/payfast.rs`, `docs/PAYFAST_SANDBOX.md` |
-| Apple Pay | Available via Paystack hosted checkout; activation pending | `docs/PAYSTACK_WALLETS.md` |
-| Google Pay | Available via Paystack hosted checkout; activation pending | `docs/PAYSTACK_WALLETS.md` |
+| Apple Pay | Available via Payfast and Paystack hosted checkout; enable in the merchant dashboard | `docs/PAYFAST_SANDBOX.md`, `docs/PAYSTACK_WALLETS.md` |
+| Google Pay | Available via Payfast and Paystack hosted checkout; enable in the merchant dashboard | `docs/PAYFAST_SANDBOX.md`, `docs/PAYSTACK_WALLETS.md` |
 
 The gateway already has the pieces a wallet rail needs: server-side pricing, one-time
 claim tokens, a durable key store, and fail-closed configuration. A wallet rail should
@@ -25,7 +25,9 @@ through a processor.
    presents Apple Pay / Google Pay inside its hosted checkout. The gateway keeps the
    existing checkout + claim flow and adds no card data. This is the smallest change
    and the lowest PCI scope. Paystack supports both wallets, including South African
-   cards; see `docs/PAYSTACK_WALLETS.md` for the activation runbook.
+   cards; see `docs/PAYSTACK_WALLETS.md` for the activation runbook. Payfast also
+   supports both wallets on its hosted page, so the Payfast rail can cover cards,
+   EFT, and wallets without waiting for Paystack.
 2. **Direct wallet integration.** The gateway (or a payment service) creates the
    `ApplePaySession` / `PaymentDataRequest`, receives the encrypted wallet token, and
    forwards it to a processor that can decrypt or accept it. This needs merchant
