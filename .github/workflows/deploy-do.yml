@@ -103,6 +103,53 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
 
+      # Dormant until the Payfast secrets exist. Writing from a 0600 temp file keeps
+      # the values out of the SSH command line; GitHub masks them in the log.
+      - name: Apply Payfast configuration when present
+        if: ${{ secrets.PAYFAST_MERCHANT_ID != '' }}
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          MERCHANT_ID: ${{ secrets.PAYFAST_MERCHANT_ID }}
+          MERCHANT_KEY: ${{ secrets.PAYFAST_MERCHANT_KEY }}
+          PASSPHRASE: ${{ secrets.PAYFAST_PASSPHRASE }}
+          AMOUNT_MINOR: ${{ secrets.PAYFAST_AMOUNT_MINOR }}
+          SANDBOX: ${{ secrets.PAYFAST_SANDBOX }}
+        run: |
+          set -euo pipefail
+          for name in MERCHANT_ID MERCHANT_KEY PASSPHRASE AMOUNT_MINOR; do
+            value="${!name}"
+            if [[ -z "${value}" ]]; then
+              echo "::error::PAYFAST_${name} is not set" >&2
+              exit 1
+            fi
+          done
+          if ! [[ "${AMOUNT_MINOR}" =~ ^[0-9]+$ ]] || [[ "${AMOUNT_MINOR}" -le 0 ]]; then
+            echo "::error::PAYFAST_AMOUNT_MINOR must be a positive integer (ZAR cents)" >&2
+            exit 1
+          fi
+          sandbox="${SANDBOX:-false}"
+          if [[ "${sandbox}" != "true" && "${sandbox}" != "false" ]]; then
+            echo "::error::PAYFAST_SANDBOX must be true or false" >&2
+            exit 1
+          fi
+          umask 077
+          tmp=$(mktemp)
+          trap 'rm -f "${tmp}"' EXIT
+          {
+            printf 'PAYFAST_MERCHANT_ID=%s\n' "${MERCHANT_ID}"
+            printf 'PAYFAST_MERCHANT_KEY=%s\n' "${MERCHANT_KEY}"
+            printf 'PAYFAST_PASSPHRASE=%s\n' "${PASSPHRASE}"
+            printf 'PAYFAST_AMOUNT_MINOR=%s\n' "${AMOUNT_MINOR}"
+            printf 'PAYFAST_SANDBOX=%s\n' "${sandbox}"
+            printf 'PAYFAST_RETURN_URL=https://www.conxian-labs.com/console/payfast-return/\n'
+            printf 'PAYFAST_NOTIFY_URL=https://gateway.conxian.org/api/v1/billing/payfast/itn\n'
+            printf 'PAYFAST_CHECKOUT_ENABLED=1\n'
+          } > "${tmp}"
+          scp -i ~/.ssh/id_deploy "${tmp}" "${USER}@${HOST}:/tmp/conxian-payfast.env"
+          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" \
+            'set -e; sed -i "/^PAYFAST_/d" /etc/conxian-gateway.env; cat /tmp/conxian-payfast.env >> /etc/conxian-gateway.env; rm -f /tmp/conxian-payfast.env'
+
       - name: Apply the billing reference when supplied
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.billing_btc_usd_reference != '' }}
         env:
