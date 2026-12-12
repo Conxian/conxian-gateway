@@ -141,6 +141,7 @@ request (fail closed).
 | `MOR_WEBHOOK_DATABASE_URL` | Durable Neon/Postgres URL for the key store |
 | `MANAGED_API_KEYS` | JSON map of live managed keys (from Neon) |
 | `FUSION_JWT_SECRET` | HS256 secret for short-lived Fusion tokens |
+| `PAYSTACK_CHECKOUT_ENABLED` | Opt-in card checkout (`1`/`true`/`yes`/`on`); default off until settlement is qualified |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | Per-tenant request budget (default 120) |
 
 > The webhook requires MoR credentials (webhook signing secret + Neon write
@@ -180,6 +181,11 @@ returns a Paystack hosted-checkout URL (`authorization_url`, `reference`, `mode`
 trusts. `callback_url` is optional but, when present, must have an origin in
 `PAYSTACK_ALLOWED_CALLBACK_ORIGINS` (comma-separated; default
 `https://www.conxian-labs.com`). This is the open-redirect boundary for the hosted payment.
+
+The endpoint is **closed by default**. A configured Paystack key and price are not enough: the
+operator must also set `PAYSTACK_CHECKOUT_ENABLED` to a truthy value. Settlement is still a
+qualification gate (Business #2299), and a direct API caller must not be able to buy a product
+that cannot settle while the site correctly refuses to sell it.
 
 Two rules, both deliberate:
 
