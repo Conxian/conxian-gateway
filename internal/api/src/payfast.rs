@@ -127,8 +127,11 @@ fn hash_claim_token(token: &str) -> String {
 }
 
 /// Payfast's form encoding: uppercase percent escapes and `+` for spaces.
+/// PHP `urlencode` also escapes `~`, which the generic encoder leaves alone.
 fn encode(value: &str) -> String {
-    urlencoding::encode(value.trim()).replace("%20", "+")
+    urlencoding::encode(value.trim())
+        .replace("%20", "+")
+        .replace('~', "%7E")
 }
 
 /// MD5 of the non-blank `name=value` pairs in the supplied order, with the
@@ -605,6 +608,7 @@ mod tests {
         assert_eq!(encode("a b"), "a+b");
         assert_eq!(encode("a/b"), "a%2Fb");
         assert_eq!(encode("a@b.test"), "a%40b.test");
+        assert_eq!(encode("a~b"), "a%7Eb");
     }
 
     #[test]
