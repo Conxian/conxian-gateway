@@ -148,13 +148,15 @@ fn openapi_document() -> Value {
             "/api/v1/billing/quote": {
                 "post": {
                     "operationId": "billingQuote",
-                    "summary": "Price a subscription plan",
+                    "summary": "Price a subscription plan (USD target + sats quote)",
+                    "description": "Returns monthly_sats, monthly_usd_cents, fx_rate_usd_per_btc and quote_expires_at. Fails closed with 503 when BILLING_BTC_USD_REFERENCE is unset for USD-priced plans.",
                     "requestBody": {
                         "required": true,
                         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingQuoteRequest" } } }
                     },
                     "responses": {
                         "200": { "description": "Quoted price." },
+                        "503": { "description": "USD reference not configured (fail-closed)." },
                         "429": { "$ref": "#/components/responses/TooManyRequests" }
                     }
                 }
