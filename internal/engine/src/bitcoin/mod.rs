@@ -12,7 +12,7 @@ pub use fee_inputs::{
 };
 pub use listener::BitcoinListener;
 pub use mempool_orchestrator::MempoolOrchestrator;
-pub use rpc::{BitcoinRpc, BitcoinRpcClient};
+pub use rpc::{BitcoinRpc, BitcoinRpcClient, EsploraRpc};
 pub use shadow_observation::{
     BitcoinCoreShadowObservation, BitcoinCoreShadowObserver, BitcoinCoreShadowObserverClient,
     CalibrationMeta, CoreBestBlockStats, CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo,

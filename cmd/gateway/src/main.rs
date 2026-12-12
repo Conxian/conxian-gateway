@@ -374,12 +374,21 @@ async fn main() -> anyhow::Result<()> {
 
     let mut multi_chain: HashMap<String, Arc<dyn conxian_core::ChainAdapter>> = HashMap::new();
 
-    let liquid_rpc =
-        BitcoinRpcClient::new(&config.liquid_rpc_url, "", "").expect("Failed to init Liquid RPC");
+    let liquid_rpc: Arc<dyn conxian_engine::BitcoinRpc> = match config.liquid_esplora_url.as_deref()
+    {
+        Some(url) => Arc::new(
+            conxian_engine::EsploraRpc::new(url, config.network.to_string())
+                .expect("Failed to init Liquid Esplora RPC"),
+        ),
+        None => Arc::new(
+            BitcoinRpcClient::new(&config.liquid_rpc_url, "", "")
+                .expect("Failed to init Liquid RPC"),
+        ),
+    };
     multi_chain.insert(
         "liquid".to_string(),
         Arc::new(conxian_engine::LiquidAdapter::new(
-            Arc::new(liquid_rpc),
+            liquid_rpc,
             config.network.to_string(),
         )),
     );
@@ -440,6 +449,24 @@ async fn main() -> anyhow::Result<()> {
             config.network.to_string(),
         )),
     );
+
+    for (chain, url) in &config.evm_rpc_urls {
+        match conxian_engine::EvmRpcAdapter::new(chain.clone(), url.clone()) {
+            Ok(adapter) => {
+                multi_chain.insert(chain.clone(), Arc::new(adapter));
+            }
+            Err(error) => warn!(chain = %chain, %error, "Skipping EVM RPC adapter"),
+        }
+    }
+
+    if let Some(url) = &config.solana_rpc_url {
+        match conxian_engine::SolanaRpcAdapter::new("solana", url.clone()) {
+            Ok(adapter) => {
+                multi_chain.insert("solana".to_string(), Arc::new(adapter));
+            }
+            Err(error) => warn!(%error, "Skipping Solana RPC adapter"),
+        }
+    }
 
     let verifier = Arc::new(conxian_compliance::UniversalVerifier::new(
         zkc_verifier.clone() as Arc<dyn CoreVerifier>,
