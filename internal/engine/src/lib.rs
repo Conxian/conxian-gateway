@@ -23,9 +23,9 @@ pub use bitcoin::{
     BitcoinCoreShadowObservation, BitcoinCoreShadowObserver, BitcoinCoreShadowObserverClient,
     BitcoinListener, BitcoinRpc, BitcoinRpcClient, BtcHeaderInfo, CoreBestBlockStats,
     CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, DeploymentAlias, DeploymentObservation,
-    DeploymentObservationStatus, DeploymentReportedState, DeploymentSourceScope, FedimintAdapter,
-    FeeBumpPolicyConfig, FeeEstimateAvailability, FeeEstimateObservation, FeeRateUnit,
-    LiquidAdapter, MempoolOrchestrator, NodeRgbAdapter, ObservationAvailability,
+    DeploymentObservationStatus, DeploymentReportedState, DeploymentSourceScope, EsploraRpc,
+    FedimintAdapter, FeeBumpPolicyConfig, FeeEstimateAvailability, FeeEstimateObservation,
+    FeeRateUnit, LiquidAdapter, MempoolOrchestrator, NodeRgbAdapter, ObservationAvailability,
     ObservationErrorCategory, ShadowObserverFailure, SourceObservation, StashResolver,
     StrataAdapter, SHADOW_FEE_TARGETS,
 };
