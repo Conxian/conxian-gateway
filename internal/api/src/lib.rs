@@ -34,6 +34,8 @@ pub mod nostr;
 pub mod nwc_backend;
 pub mod onboarding;
 pub mod onboarding_store;
+pub mod payfast;
+pub mod payfast_claim_store;
 pub mod payment_control;
 pub mod paystack_checkout;
 pub mod paystack_claim_store;
