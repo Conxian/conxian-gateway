@@ -3646,7 +3646,7 @@ async fn admin_endpoints_reject_malformed_json() {
 }
 
 #[tokio::test]
-async fn test_verify_state_proof_rootstock_shadow_mode() {
+async fn test_verify_state_proof_rootstock_fails_closed_without_tx_hash() {
     let state = Arc::new(RwLock::new(GatewayState::default()));
     let app = setup_app(state);
 
@@ -3670,7 +3670,7 @@ async fn test_verify_state_proof_rootstock_shadow_mode() {
     let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
     assert_eq!(body["chain"], "rootstock");
-    assert_eq!(body["verified"], true);
+    assert_eq!(body["verified"], false);
 }
 
 #[tokio::test]
