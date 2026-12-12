@@ -41,6 +41,7 @@ pub mod protocol_fee;
 pub mod rate_limit;
 pub mod route_registry;
 pub mod routes;
+pub mod rpc_catalog;
 pub mod sentinel;
 pub mod shadow_observation;
 pub mod tenant;

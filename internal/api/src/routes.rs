@@ -168,6 +168,9 @@ pub fn configure_routes(
         .route("/health", get(handlers::get_health))
         .route("/health/live", get(handlers::get_health_live))
         .route("/health/ready", get(handlers::get_health_ready))
+        // Static, verified public RPC directory aligned with the Core chain
+        // taxonomy. Read-only; no connection is opened and no secret is read.
+        .route("/chains/rpc", get(crate::rpc_catalog::list_rpc_catalog))
         .route(
             "/billing/subscribe",
             post(crate::billing::subscribe_handler),
