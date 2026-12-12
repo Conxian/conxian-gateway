@@ -221,6 +221,115 @@ impl BitcoinRpc for BitcoinRpcClient {
     }
 }
 
+/// Read-only Esplora client for Liquid.
+///
+/// Blockstream's public Liquid Esplora API (or a self-hosted electrs/esplora)
+/// exposes the same read surface the Liquid adapter needs: tip height, block
+/// hash by height, and block metadata. This keeps the gateway on a public
+/// Liquid endpoint without requiring a local Elements JSON-RPC node.
+pub struct EsploraRpc {
+    base_url: String,
+    network: String,
+    http: reqwest::Client,
+}
+
+impl EsploraRpc {
+    pub fn new(base_url: &str, network: impl Into<String>) -> ConxianResult<Self> {
+        let base_url = base_url.trim().trim_end_matches('/');
+        if base_url.is_empty() {
+            return Err(ConxianError::Bitcoin(
+                "Invalid Esplora URL: URL is empty".to_string(),
+            ));
+        }
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| ConxianError::Bitcoin(format!("Esplora HTTP client init failed: {e}")))?;
+        Ok(Self {
+            base_url: base_url.to_string(),
+            network: network.into(),
+            http,
+        })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{}", self.base_url, path)
+    }
+
+    async fn get_text(&self, path: &str) -> ConxianResult<String> {
+        let response = self
+            .http
+            .get(self.url(path))
+            .send()
+            .await
+            .map_err(|e| ConxianError::Bitcoin(format!("Esplora GET {path} failed: {e}")))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|e| ConxianError::Bitcoin(format!("Esplora GET {path} body failed: {e}")))?;
+        if !status.is_success() {
+            return Err(ConxianError::Bitcoin(format!(
+                "Esplora GET {path} returned HTTP {status}"
+            )));
+        }
+        Ok(text.trim().to_string())
+    }
+
+    async fn get_json(&self, path: &str) -> ConxianResult<Value> {
+        let response = self
+            .http
+            .get(self.url(path))
+            .send()
+            .await
+            .map_err(|e| ConxianError::Bitcoin(format!("Esplora GET {path} failed: {e}")))?;
+        let status = response.status();
+        let body: Value = response.json().await.map_err(|e| {
+            ConxianError::Bitcoin(format!("Esplora GET {path} returned invalid JSON: {e}"))
+        })?;
+        if !status.is_success() {
+            return Err(ConxianError::Bitcoin(format!(
+                "Esplora GET {path} returned HTTP {status}"
+            )));
+        }
+        Ok(body)
+    }
+}
+
+#[async_trait]
+impl BitcoinRpc for EsploraRpc {
+    async fn get_block_count(&self) -> ConxianResult<u64> {
+        let text = self.get_text("/blocks/tip/height").await?;
+        text.parse::<u64>()
+            .map_err(|e| ConxianError::Bitcoin(format!("Esplora tip height is not a number: {e}")))
+    }
+
+    async fn get_block_info(&self, height: u64) -> ConxianResult<BlockInfo> {
+        let hash = self.get_text(&format!("/block-height/{height}")).await?;
+        if hash.is_empty() {
+            return Err(ConxianError::Bitcoin(format!(
+                "Esplora has no block hash for height {height}"
+            )));
+        }
+        let block = self.get_json(&format!("/block/{hash}")).await?;
+        let timestamp = block
+            .get("timestamp")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                ConxianError::Bitcoin(format!("Esplora block {hash} has no timestamp"))
+            })?;
+        Ok(BlockInfo {
+            hash,
+            height,
+            timestamp,
+        })
+    }
+
+    async fn get_network_info(&self) -> ConxianResult<String> {
+        Ok(self.network.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -263,6 +372,41 @@ mod tests {
         assert_eq!(info.height, 42);
         assert_eq!(info.timestamp, 123);
         assert_eq!(client.get_network_info().await.unwrap(), "main");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn esplora_reads_tip_height_and_block_info() {
+        let (url, server) = rpc_server(vec![
+            "4184695",
+            "f5e7fe5f39d6f1fe7dbb238cdd8f4575b1ad67611cbee57f03ebb560e81ab876",
+            r#"{"timestamp":1797051250}"#,
+        ])
+        .await;
+        let rpc = EsploraRpc::new(&url, "liquid").unwrap();
+
+        assert_eq!(rpc.get_block_count().await.unwrap(), 4_184_695);
+        let info = rpc.get_block_info(4_184_695).await.unwrap();
+        assert_eq!(info.height, 4_184_695);
+        assert_eq!(info.timestamp, 1_797_051_250);
+        assert_eq!(
+            info.hash,
+            "f5e7fe5f39d6f1fe7dbb238cdd8f4575b1ad67611cbee57f03ebb560e81ab876"
+        );
+        assert_eq!(rpc.get_network_info().await.unwrap(), "liquid");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn esplora_rejects_an_empty_url() {
+        assert!(EsploraRpc::new("   ", "liquid").is_err());
+    }
+
+    #[tokio::test]
+    async fn esplora_surfaces_a_non_numeric_tip_height() {
+        let (url, server) = rpc_server(vec!["not-a-height"]).await;
+        let rpc = EsploraRpc::new(&url, "liquid").unwrap();
+        assert!(rpc.get_block_count().await.is_err());
         server.await.unwrap();
     }
 }

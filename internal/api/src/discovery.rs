@@ -252,6 +252,15 @@ fn openapi_document() -> Value {
                     "responses": { "200": { "description": "Registered adapters." } }
                 }
             },
+            "/api/v1/chains/rpc": {
+                "get": {
+                    "operationId": "chainsRpcCatalog",
+                    "summary": "Verified public RPC directory (public)",
+                    "description": "One entry per Core chain: a verified public mainnet endpoint, a testnet-only endpoint, or unavailable with a reason. Static; opens no connections and takes no custody.",
+                    "security": [],
+                    "responses": { "200": { "description": "RPC directory." } }
+                }
+            },
             "/api/v1/onboard": {
                 "post": {
                     "operationId": "onboardCreate",

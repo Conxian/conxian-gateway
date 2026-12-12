@@ -3,6 +3,7 @@ pub mod bitcoin;
 pub mod bitvm_adapter;
 pub mod brics_adapter;
 pub mod coordination;
+pub mod evm_rpc;
 pub mod ntt;
 pub mod papss_adapter;
 pub mod persistence;
@@ -23,14 +24,15 @@ pub use bitcoin::{
     BitcoinCoreShadowObservation, BitcoinCoreShadowObserver, BitcoinCoreShadowObserverClient,
     BitcoinListener, BitcoinRpc, BitcoinRpcClient, BtcHeaderInfo, CoreBestBlockStats,
     CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, DeploymentAlias, DeploymentObservation,
-    DeploymentObservationStatus, DeploymentReportedState, DeploymentSourceScope, FedimintAdapter,
-    FeeBumpPolicyConfig, FeeEstimateAvailability, FeeEstimateObservation, FeeRateUnit,
-    LiquidAdapter, MempoolOrchestrator, NodeRgbAdapter, ObservationAvailability,
+    DeploymentObservationStatus, DeploymentReportedState, DeploymentSourceScope, EsploraRpc,
+    FedimintAdapter, FeeBumpPolicyConfig, FeeEstimateAvailability, FeeEstimateObservation,
+    FeeRateUnit, LiquidAdapter, MempoolOrchestrator, NodeRgbAdapter, ObservationAvailability,
     ObservationErrorCategory, ShadowObserverFailure, SourceObservation, StashResolver,
     StrataAdapter, SHADOW_FEE_TARGETS,
 };
 pub use brics_adapter::{MBridgeAdapter, MBridgeAttestationPayload, MBridgeVerificationResult};
 pub use coordination::RedisCoordinator;
+pub use evm_rpc::{EvmRpcAdapter, SolanaRpcAdapter};
 pub use ntt::{CitreaAdapter, NttRelayer, RootstockAdapter};
 pub use papss_adapter::{PapssAdapter, PapssAttestationPayload, PapssVerificationResult};
 pub use persistence::{
