@@ -283,7 +283,7 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-fn public_endpoint(tenant_id: &str) -> String {
+pub(crate) fn public_endpoint(tenant_id: &str) -> String {
     let base = std::env::var("PUBLIC_BASE_URL")
         .ok()
         .filter(|v| !v.trim().is_empty())
@@ -498,7 +498,7 @@ pub(crate) async fn checkout_handler(
     }))
 }
 
-async fn mint_managed_key(tenant_id: &str) -> Result<String, (StatusCode, String)> {
+pub(crate) async fn mint_managed_key(tenant_id: &str) -> Result<String, (StatusCode, String)> {
     let key_store = crate::routes::mor_key_store_from_env().ok_or((
         StatusCode::SERVICE_UNAVAILABLE,
         "managed key store is not configured".to_string(),

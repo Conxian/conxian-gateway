@@ -30,6 +30,8 @@ hex = "0.4.3"
 uuid = { workspace = true, features = ["v4", "serde"] }
 hmac = "0.13.0"
 sha2 = "0.11.0"
+md-5 = "0.11.0"
+url = { workspace = true }
 subtle = { workspace = true }
 base64 = "0.23.1"
 http-body-util = "0.1.3"
