@@ -1,10 +1,10 @@
 use async_trait::async_trait;
-use conxian_core::{ChainAdapter, ConxianResult};
+use conxian_core::{ChainAdapter, ConxianError, ConxianResult};
 use lib_conxian_core::control_model::TrustTier;
 use lib_conxian_core::fedimint::FedimintMint;
 use secp256k1::{schnorr, Message, Secp256k1, XOnlyPublicKey};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
@@ -190,17 +190,14 @@ impl ChainAdapter for FedimintAdapter {
         format!("fedimint:{}", self.network)
     }
 
-    async fn prepare_unsigned_transaction(&self, tx_details: Value) -> ConxianResult<Value> {
-        info!(
+    async fn prepare_unsigned_transaction(&self, _tx_details: Value) -> ConxianResult<Value> {
+        warn!(
             chain = "fedimint",
-            "Preparing Fedimint mint/redeem operation"
+            "Fedimint mint/redeem preparation requires a connected federation client"
         );
-        Ok(json!({
-            "chain": "fedimint",
-            "status": "prepared",
-            "payload": tx_details,
-            "type": "mint_operation"
-        }))
+        Err(ConxianError::Api(
+            "Fedimint mint/redeem preparation requires a connected federation client".to_string(),
+        ))
     }
 
     async fn verify_state_proof(&self, proof_metadata: Value) -> ConxianResult<bool> {

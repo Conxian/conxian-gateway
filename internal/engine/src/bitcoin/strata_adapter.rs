@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use conxian_core::{ChainAdapter, ConxianError, ConxianResult};
-use serde_json::{json, Value};
-use tracing::{info, warn};
+use serde_json::Value;
+use tracing::warn;
 
 /// Protocol Adapter for Strata (T1 Rollup - CON-1268)
 /// ZK-rollup for Bitcoin scalability.
@@ -32,14 +32,13 @@ impl ChainAdapter for StrataAdapter {
         format!("strata:{}", self.network)
     }
 
-    async fn prepare_unsigned_transaction(&self, tx_details: Value) -> ConxianResult<Value> {
-        info!(chain = "strata", "Preparing Strata transaction");
-        Ok(json!({
-            "chain": "strata",
-            "status": "prepared",
-            "payload": tx_details,
-            "type": "rollup_tx"
-        }))
+    async fn prepare_unsigned_transaction(&self, _tx_details: Value) -> ConxianResult<Value> {
+        warn!(
+            chain = "strata",
+            network = %self.network,
+            "Strata transaction preparation is disabled until a trusted rollup transaction builder is wired"
+        );
+        Err(ConxianError::VerifierUnavailable)
     }
 
     async fn verify_state_proof(&self, _proof_metadata: Value) -> ConxianResult<bool> {
@@ -80,6 +79,20 @@ mod tests {
 
         // A fabricated height must not be reported as a successful observation.
         let err = adapter.get_latest_height().await.unwrap_err();
+        assert!(
+            matches!(err, ConxianError::VerifierUnavailable),
+            "expected VerifierUnavailable, got {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn prepare_fails_closed() {
+        let adapter = StrataAdapter::new("regtest".to_string());
+
+        let err = adapter
+            .prepare_unsigned_transaction(json!({"amount": 1}))
+            .await
+            .unwrap_err();
         assert!(
             matches!(err, ConxianError::VerifierUnavailable),
             "expected VerifierUnavailable, got {err:?}"
