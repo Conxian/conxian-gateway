@@ -3,13 +3,13 @@
   "issue": "conxian-gateway#1196",
   "summary": {
     "router_blocks": 6,
-    "mounted_operations": 135,
+    "mounted_operations": 138,
     "openapi_paths": 38,
     "openapi_operations": 40,
     "published_not_mounted": 0,
     "gated_operations": 13,
     "registered_not_live": 5,
-    "mounted_not_published": 78
+    "mounted_not_published": 81
   },
   "nests": [
     "/admin/v1",
@@ -471,6 +471,21 @@
     {
       "router": "private_routes",
       "path": "/verify/worldcoin",
+      "method": "post"
+    },
+    {
+      "router": "public_routes",
+      "path": "/billing/payfast/checkout",
+      "method": "post"
+    },
+    {
+      "router": "public_routes",
+      "path": "/billing/payfast/claim",
+      "method": "post"
+    },
+    {
+      "router": "public_routes",
+      "path": "/billing/payfast/itn",
       "method": "post"
     },
     {

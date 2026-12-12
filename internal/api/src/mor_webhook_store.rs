@@ -243,6 +243,8 @@ pub const METERED_CHARGE_ATTEMPT_MIGRATION: &str =
     include_str!("../../../migrations/0009_metered_charge_attempt.sql");
 pub const PAYSTACK_CLAIMS_MIGRATION: &str =
     include_str!("../../../migrations/0010_paystack_claims.sql");
+pub const PAYFAST_CLAIMS_MIGRATION: &str =
+    include_str!("../../../migrations/0011_payfast_claims.sql");
 
 /// Applies the idempotent schema migrations to `pool`.
 ///
@@ -271,6 +273,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), String> {
             METERED_CHARGE_ATTEMPT_MIGRATION,
         ),
         ("0010_paystack_claims", PAYSTACK_CLAIMS_MIGRATION),
+        ("0011_payfast_claims", PAYFAST_CLAIMS_MIGRATION),
     ] {
         sqlx::raw_sql(sql)
             .execute(pool)
