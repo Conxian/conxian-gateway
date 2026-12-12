@@ -450,6 +450,24 @@ async fn main() -> anyhow::Result<()> {
         )),
     );
 
+    for (chain, url) in &config.evm_rpc_urls {
+        match conxian_engine::EvmRpcAdapter::new(chain.clone(), url.clone()) {
+            Ok(adapter) => {
+                multi_chain.insert(chain.clone(), Arc::new(adapter));
+            }
+            Err(error) => warn!(chain = %chain, %error, "Skipping EVM RPC adapter"),
+        }
+    }
+
+    if let Some(url) = &config.solana_rpc_url {
+        match conxian_engine::SolanaRpcAdapter::new("solana", url.clone()) {
+            Ok(adapter) => {
+                multi_chain.insert("solana".to_string(), Arc::new(adapter));
+            }
+            Err(error) => warn!(%error, "Skipping Solana RPC adapter"),
+        }
+    }
+
     let verifier = Arc::new(conxian_compliance::UniversalVerifier::new(
         zkc_verifier.clone() as Arc<dyn CoreVerifier>,
         multi_chain.clone(),

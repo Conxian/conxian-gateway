@@ -13,6 +13,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// `dlc` is the settlement-rail capability served at `POST /api/v1/dlc/cet`.
 const ALWAYS_ON_CAPABILITIES: &[&str] = &["dlc"];
 
+/// Read-only account-chain adapters: they observe a height/slot only. They
+/// must not be advertised as `route` or `prepare` until a real signing and
+/// settlement path exists.
+const OBSERVE_ONLY_ADAPTERS: &[&str] = &[
+    "ethereum", "base", "arbitrum", "optimism", "polygon", "bob", "hemi", "bitlayer", "merlin",
+    "bsquared", "solana",
+];
+
 /// A live health observation for one adapter: the chain answered a bounded
 /// `get_latest_height` probe with a positive height. This is real, observed
 /// health (not inferred from registration); it qualifies only the `observe`
@@ -106,15 +114,16 @@ fn classify(adapter_id: &str) -> (Vec<String>, Option<String>, Option<String>) {
     match chain_for_adapter_id(adapter_id) {
         Some(chain) => {
             let family = chain_family_for(&chain);
-            (
+            let operation_classes = if OBSERVE_ONLY_ADAPTERS.contains(&adapter_id) {
+                vec!["observe".to_string()]
+            } else {
                 vec![
                     "observe".to_string(),
                     "route".to_string(),
                     "prepare".to_string(),
-                ],
-                snake(&chain),
-                snake(&family),
-            )
+                ]
+            };
+            (operation_classes, snake(&chain), snake(&family))
         }
         None => (vec!["unavailable".to_string()], None, None),
     }
@@ -543,5 +552,18 @@ mod tests {
         assert_eq!(rootstock.health, "observed");
         assert_eq!(rootstock.qualified_operations, ["observe", "prepare"]);
         assert_eq!(rootstock.production_support, "not-evidenced");
+    }
+
+    #[test]
+    fn observe_only_adapters_do_not_advertise_prepare() {
+        for adapter_id in OBSERVE_ONLY_ADAPTERS {
+            let (classes, chain, family) = classify(adapter_id);
+            assert_eq!(classes, vec!["observe".to_string()], "{adapter_id}");
+            assert!(chain.is_some(), "{adapter_id} has no chain binding");
+            assert!(family.is_some(), "{adapter_id} has no family binding");
+        }
+
+        let (classes, _, _) = classify("rootstock");
+        assert!(classes.contains(&"prepare".to_string()));
     }
 }

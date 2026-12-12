@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::Path;
 use std::{env, panic};
@@ -252,6 +253,8 @@ pub struct Config {
     pub alex_venue_manifest_path: Option<String>,
     pub liquid_rpc_url: String,
     pub liquid_esplora_url: Option<String>,
+    pub evm_rpc_urls: BTreeMap<String, String>,
+    pub solana_rpc_url: Option<String>,
     pub rootstock_rpc_url: String,
     pub babylon_api_url: Option<String>,
     pub redis_url: Option<String>,
@@ -366,6 +369,56 @@ impl Config {
         match network {
             Network::Mainnet => Some("https://blockstream.info/liquid/api".to_string()),
             Network::Testnet => Some("https://blockstream.info/liquidtestnet/api".to_string()),
+            Network::Simulated => None,
+        }
+    }
+
+    /// Read-only EVM RPC endpoints. `EVM_RPC_URLS` is a JSON object of
+    /// `chain -> URL`; when unset, mainnet defaults to the endpoints verified
+    /// in `docs/research/RPC_CHAIN_COVERAGE_2026-12-12.md`. A malformed value
+    /// disables EVM adapters rather than silently using defaults.
+    fn evm_rpc_urls_from_env(network: Network) -> BTreeMap<String, String> {
+        if let Some(raw) = Self::optional_env("EVM_RPC_URLS") {
+            return match serde_json::from_str::<BTreeMap<String, String>>(&raw) {
+                Ok(urls) => urls,
+                Err(error) => {
+                    eprintln!(
+                        "EVM_RPC_URLS must be a JSON object of chain->URL: {error}; EVM adapters disabled"
+                    );
+                    BTreeMap::new()
+                }
+            };
+        }
+        match network {
+            Network::Mainnet => [
+                ("ethereum", "https://ethereum-rpc.publicnode.com"),
+                ("base", "https://base-rpc.publicnode.com"),
+                ("arbitrum", "https://arbitrum-one-rpc.publicnode.com"),
+                ("optimism", "https://optimism-rpc.publicnode.com"),
+                ("polygon", "https://polygon-bor-rpc.publicnode.com"),
+                ("bob", "https://rpc.gobob.xyz"),
+                ("hemi", "https://rpc.hemi.network/rpc"),
+                ("bitlayer", "https://rpc.bitlayer.org"),
+                ("merlin", "https://rpc.merlinchain.io"),
+                ("bsquared", "https://rpc.bsquared.network"),
+            ]
+            .into_iter()
+            .map(|(chain, url)| (chain.to_string(), url.to_string()))
+            .collect(),
+            Network::Testnet | Network::Simulated => BTreeMap::new(),
+        }
+    }
+
+    /// Solana RPC endpoint. An explicitly empty `SOLANA_RPC_URL` disables the
+    /// adapter; otherwise mainnet/testnet default to the public clusters.
+    fn solana_rpc_url_from_env(network: Network) -> Option<String> {
+        if let Ok(value) = env::var("SOLANA_RPC_URL") {
+            let value = value.trim().to_string();
+            return (!value.is_empty()).then_some(value);
+        }
+        match network {
+            Network::Mainnet => Some("https://api.mainnet-beta.solana.com".to_string()),
+            Network::Testnet => Some("https://api.testnet.solana.com".to_string()),
             Network::Simulated => None,
         }
     }
@@ -549,6 +602,8 @@ impl Config {
         let liquid_rpc_url =
             env::var("LIQUID_RPC_URL").unwrap_or_else(|_| "http://localhost:18843".to_string());
         let liquid_esplora_url = Self::liquid_esplora_url_from_env(network);
+        let evm_rpc_urls = Self::evm_rpc_urls_from_env(network);
+        let solana_rpc_url = Self::solana_rpc_url_from_env(network);
         let rootstock_rpc_url = env::var("ROOTSTOCK_RPC_URL")
             .unwrap_or_else(|_| "https://public-node.rsk.co".to_string());
         let babylon_default = match network {
@@ -681,6 +736,8 @@ impl Config {
             alex_venue_manifest_path,
             liquid_rpc_url,
             liquid_esplora_url,
+            evm_rpc_urls,
+            solana_rpc_url,
             rootstock_rpc_url,
             babylon_api_url,
             redis_url,
@@ -1117,6 +1174,73 @@ mod tests {
             config.liquid_esplora_url.as_deref(),
             Some("https://liquid.example/api")
         );
+    }
+
+    #[test]
+    fn from_env_defaults_evm_rpc_urls_for_mainnet() {
+        let _guard = ENV_MUTEX.lock().unwrap();
+        let _env_restore = FullEnvRestore::new();
+        set_test_envs();
+
+        env::remove_var("EVM_RPC_URLS");
+        env::set_var("CONXIAN_NETWORK", "mainnet");
+        let config = Config::from_env();
+        assert_eq!(
+            config.evm_rpc_urls.get("ethereum").map(String::as_str),
+            Some("https://ethereum-rpc.publicnode.com")
+        );
+        assert!(config.evm_rpc_urls.contains_key("base"));
+        assert!(config.evm_rpc_urls.contains_key("arbitrum"));
+        assert!(config.evm_rpc_urls.contains_key("optimism"));
+        assert!(config.evm_rpc_urls.contains_key("polygon"));
+    }
+
+    #[test]
+    fn explicit_evm_rpc_urls_override_defaults() {
+        let _guard = ENV_MUTEX.lock().unwrap();
+        let _env_restore = FullEnvRestore::new();
+        set_test_envs();
+
+        env::set_var(
+            "EVM_RPC_URLS",
+            r#"{"ethereum":"https://evm.example","custom":"https://custom.example"}"#,
+        );
+        let config = Config::from_env();
+        assert_eq!(config.evm_rpc_urls.len(), 2);
+        assert_eq!(
+            config.evm_rpc_urls.get("ethereum").map(String::as_str),
+            Some("https://evm.example")
+        );
+    }
+
+    #[test]
+    fn malformed_evm_rpc_urls_disable_evm_adapters() {
+        let _guard = ENV_MUTEX.lock().unwrap();
+        let _env_restore = FullEnvRestore::new();
+        set_test_envs();
+
+        env::set_var("EVM_RPC_URLS", "not-json");
+        let config = Config::from_env();
+        assert!(config.evm_rpc_urls.is_empty());
+    }
+
+    #[test]
+    fn solana_rpc_url_defaults_and_can_be_disabled() {
+        let _guard = ENV_MUTEX.lock().unwrap();
+        let _env_restore = FullEnvRestore::new();
+        set_test_envs();
+
+        env::remove_var("SOLANA_RPC_URL");
+        env::set_var("CONXIAN_NETWORK", "mainnet");
+        let config = Config::from_env();
+        assert_eq!(
+            config.solana_rpc_url.as_deref(),
+            Some("https://api.mainnet-beta.solana.com")
+        );
+
+        env::set_var("SOLANA_RPC_URL", "   ");
+        let config = Config::from_env();
+        assert_eq!(config.solana_rpc_url, None);
     }
 
     #[test]

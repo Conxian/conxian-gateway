@@ -45,6 +45,13 @@ entry per Core `Chain` (`ALL_CHAINS` is the coverage contract):
 Exposed at `GET /api/v1/chains/rpc` (public, no auth). It opens no connections,
 takes no custody, and makes no production-support claim.
 
+`internal/engine/src/evm_rpc.rs` adds read-only `EvmRpcAdapter` (`eth_blockNumber`)
+and `SolanaRpcAdapter` (`getSlot`). `main.rs` registers them for the verified
+mainnet EVM chains and Solana through `EVM_RPC_URLS` (JSON `chain -> URL`) and
+`SOLANA_RPC_URL`. Transaction preparation and state-proof verification fail
+closed. `capabilities.rs` classifies these adapters as `observe` only, so the
+manifest does not advertise `prepare` for them.
+
 ## Verified public endpoints (probed 2026-12-12)
 
 | Chain | Transport | Endpoint | Observation |
@@ -87,23 +94,26 @@ These are reported `unavailable` with a note, not silently omitted.
 
 ## Remaining gaps
 
-1. The gateway still has no **functional** EVM/Solana `ChainAdapter`. Adding one
-   requires changing `classify()` in `capabilities.rs`, which currently
-   advertises `prepare` for every taxonomy-bound adapter. A read-only adapter
-   must advertise `observe` only; otherwise the manifest over-claims.
-2. The wallet's `DEFAULT_RPC_CATALOG` still has five entries. It should consume
+1. The wallet's `DEFAULT_RPC_CATALOG` still has five entries. It should consume
    `GET /api/v1/chains/rpc` or be regenerated from the same source.
-3. `BSC` is in the enclave SDK settlement enum but not Core `Chain`; reconcile
-   the two taxonomies before advertising BSC.
-4. Chains with no verified public endpoint need operator-supplied private
+2. `BSC` is in the enclave SDK settlement enum but not Core `Chain`; reconcile
+   the two taxonomies before advertising BSC (Conxian/lib-conxian-core#722).
+3. Chains with no verified public endpoint need operator-supplied private
    endpoints (Botanix, Starknet, Sui, Mezo, and the long tail).
+4. The EVM/Solana adapters observe height/slot only. Signing, transaction
+   preparation, and state-proof verification stay fail-closed until a real
+   signer and light client exist.
 
 ## Verification
 
 ```
 cargo test -p conxian_api --lib rpc_catalog
+cargo test -p conxian_api --lib capabilities
+cargo test -p conxian_engine --lib evm_rpc
+cargo test -p gateway --bin gateway config::tests
 cargo test -p conxian_api --lib
-cargo clippy -p conxian_api --all-targets -- -D warnings
+cargo clippy -p conxian_api -p conxian_engine --all-targets -- -D warnings
 ```
 
-All 340 API tests pass, including 7 new catalog tests.
+All 332 API tests pass (7 catalog, 13 capability), plus 6 EVM/Solana adapter
+tests and 29 config tests.

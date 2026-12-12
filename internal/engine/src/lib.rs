@@ -3,6 +3,7 @@ pub mod bitcoin;
 pub mod bitvm_adapter;
 pub mod brics_adapter;
 pub mod coordination;
+pub mod evm_rpc;
 pub mod ntt;
 pub mod papss_adapter;
 pub mod persistence;
@@ -31,6 +32,7 @@ pub use bitcoin::{
 };
 pub use brics_adapter::{MBridgeAdapter, MBridgeAttestationPayload, MBridgeVerificationResult};
 pub use coordination::RedisCoordinator;
+pub use evm_rpc::{EvmRpcAdapter, SolanaRpcAdapter};
 pub use ntt::{CitreaAdapter, NttRelayer, RootstockAdapter};
 pub use papss_adapter::{PapssAdapter, PapssAttestationPayload, PapssVerificationResult};
 pub use persistence::{
