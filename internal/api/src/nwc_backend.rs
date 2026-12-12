@@ -33,6 +33,24 @@ impl NwcLightningBackend {
         self
     }
 
+    /// Read the wallet balance in satoshis via NIP-47 `get_balance`.
+    ///
+    /// NIP-47 reports millisatoshis; sub-satoshi dust is truncated. A relay
+    /// error or timeout is returned as an error so callers never treat an
+    /// unreadable wallet as a zero balance.
+    pub async fn balance_sats(&self) -> Result<u64, LightningBackendError> {
+        let client = self.client()?;
+        let response =
+            tokio::time::timeout(self.timeout, client.get_balance().timeout(self.timeout)).await;
+        match response {
+            Ok(Ok(balance)) => Ok(balance.balance / 1000),
+            Ok(Err(error)) => Err(LightningBackendError::Rejected {
+                detail: error.to_string(),
+            }),
+            Err(_) => Err(LightningBackendError::Unavailable),
+        }
+    }
+
     fn client(&self) -> Result<NostrWalletConnect, LightningBackendError> {
         let uri = NostrWalletConnectUri::parse(self.connection.to_uri_string())
             .map_err(|_| LightningBackendError::Unavailable)?;
