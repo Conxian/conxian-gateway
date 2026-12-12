@@ -37,6 +37,26 @@ The checkout route returns `503` when the merchant id/key/amount are missing or
 the enable flag is off. The ITN route returns `503` without the same config and
 the durable claim store.
 
+## Deploying from GitHub
+
+`.github/workflows/deploy-do.yml` writes the Payfast block when these repository
+secrets exist:
+
+| Secret | Meaning |
+|---|---|
+| `PAYFAST_MERCHANT_ID` | Merchant id; the step is skipped when this is unset |
+| `PAYFAST_MERCHANT_KEY` | Merchant key |
+| `PAYFAST_PASSPHRASE` | Salt passphrase |
+| `PAYFAST_AMOUNT_MINOR` | Positive integer, ZAR cents |
+| `PAYFAST_SANDBOX` | `true` for sandbox, `false` for live; defaults to `false` |
+
+The step replaces every existing `PAYFAST_*` line in `/etc/conxian-gateway.env`,
+writes the return/notify URLs and `PAYFAST_CHECKOUT_ENABLED=1`, then the normal
+preflight and restart run. The values are copied in a 0600 temp file, not on the
+SSH command line. Add the secrets, run `Deploy Gateway (DigitalOcean)`, and the
+route moves from `503` to `200` for a valid checkout. Use sandbox credentials only
+on a non-production host: a sandbox payment must never mint a production key.
+
 ## Signature rules
 
 Checkout fields are signed in the documented order: the merchant identifiers,
