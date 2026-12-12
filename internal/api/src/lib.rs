@@ -20,6 +20,7 @@ pub mod discovery;
 pub mod fiat;
 pub mod handlers;
 pub mod lightning;
+pub mod liquidity;
 pub mod m2m_auth;
 pub mod mempool_telemetry;
 pub mod metered_charge_store;

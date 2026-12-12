@@ -440,6 +440,34 @@ pub fn configure_routes(
         None => Router::new(),
     };
 
+    // Read-only multi-asset liquidity snapshot. Off by default: mounted only
+    // when `LIQUIDITY_ENABLED` is truthy. Bearer-authenticated because balances
+    // are treasury data. The service never moves funds; it reports what each
+    // configured source returns and marks every other venue unavailable.
+    let liquidity_routes = match crate::liquidity::LiquidityService::from_env() {
+        Some(service) => {
+            let token_for_liquidity = api_token.clone();
+            let policy_for_liquidity = m2m_policy.clone();
+            Router::new()
+                .route(
+                    "/liquidity/snapshot",
+                    get(crate::liquidity::snapshot_handler),
+                )
+                .layer(axum::Extension(std::sync::Arc::new(service)))
+                .layer(middleware::from_fn(move |req, next| {
+                    auth_middleware(
+                        req,
+                        next,
+                        token_for_liquidity.clone(),
+                        policy_for_liquidity.clone(),
+                        server_start,
+                        token_ttl_seconds,
+                    )
+                }))
+        }
+        None => Router::new(),
+    };
+
     // Bitflow is the second registered venue. Same posture as ALEX: bearer
     // authenticated, no paid/x402 boundary, preparation only, execution stably
     // disabled.
@@ -648,6 +676,7 @@ pub fn configure_routes(
                 .merge(onboarding_routes)
                 .merge(device_routes)
                 .merge(contribution_routes)
+                .merge(liquidity_routes)
                 .merge(payment_routes),
         )
         .nest("/admin/v1", admin_routes)
