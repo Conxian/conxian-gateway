@@ -90,6 +90,19 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
 
+      - name: Preflight billing pricing configuration
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          # gateway#1242: USD-priced plans fail closed (503) without a reference.
+          # Refuse to deploy a binary that would quote 503 unless the host env
+          # declares one.
+          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" \
+            'grep -Eq "^BILLING_BTC_USD_REFERENCE=.+" /etc/conxian-gateway.env' \
+            || { echo "::error::/etc/conxian-gateway.env has no BILLING_BTC_USD_REFERENCE; set it (USD per BTC) before deploying, or /billing/quote will return 503 for indie/business/pro." >&2; exit 1; }
+
       - name: Install and restart
         env:
           HOST: ${{ secrets.DO_DEPLOY_HOST }}
