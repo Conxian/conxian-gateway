@@ -8,7 +8,7 @@ Date: 2026-12-12
 | Rail | State | Where |
 |---|---|---|
 | Paystack | Implemented, opt-in | `internal/api/src/paystack_checkout.rs`, `mor_webhook.rs` |
-| Payfast | Not implemented | This document; tracking issue |
+| Payfast | Implemented, sandbox-first, opt-in (PR #1351) | `internal/api/src/payfast.rs`, `docs/PAYFAST_SANDBOX.md` |
 | Apple Pay | Not implemented | This document |
 | Google Pay | Not implemented | This document |
 
@@ -104,7 +104,8 @@ organization vault as `conxian-duns-number`.
 ## Payfast (direct integration)
 
 Payfast is a South African processor with a hosted form and an ITN webhook. It is not
-a wallet rail, but it is part of the same card checkout surface.
+a wallet rail, but it is part of the same card checkout surface. It is implemented in
+`internal/api/src/payfast.rs`; see `docs/PAYFAST_SANDBOX.md` for the sandbox runbook.
 
 - Checkout: signed form POST to `/eng/process` (sandbox: `sandbox.payfast.co.za`).
 - Signature: MD5 over non-blank fields in the documented order, URL-encoded with
