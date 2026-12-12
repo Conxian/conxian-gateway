@@ -231,12 +231,17 @@ impl ChainAdapter for BitVmAdapter {
     }
 
     async fn prepare_unsigned_transaction(&self, tx_details: Value) -> ConxianResult<Value> {
-        info!(chain = "bitvm", "Preparing BitVM commitment transaction");
+        warn!(
+            chain = "bitvm",
+            "BitVM commitment transaction preparation is research-only; no reviewed BitVM backend is wired"
+        );
         Ok(json!({
             "chain": "bitvm",
-            "status": "prepared",
+            "status": "research_only",
             "payload": tx_details,
-            "type": "commitment"
+            "type": "commitment",
+            "production_supported": false,
+            "cryptographic_verification": false,
         }))
     }
 

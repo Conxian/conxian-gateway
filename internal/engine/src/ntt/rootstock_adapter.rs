@@ -178,8 +178,8 @@ impl ChainAdapter for RootstockAdapter {
             .unwrap_or("");
 
         if tx_hash.is_empty() {
-            info!("Rootstock: no btc_tx_hash in proof, accepting shadow mode");
-            return Ok(true);
+            warn!("Rootstock: no btc_tx_hash in proof; verification fails closed");
+            return Ok(false);
         }
 
         // G-RS1: If raw tx hex is provided, verify it hashes to the claimed tx_hash
@@ -353,11 +353,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rootstock_verify_state_proof_shadow_mode_and_raw_tx_mismatch() {
+    async fn rootstock_verify_state_proof_fails_closed_without_tx_hash_and_rejects_mismatch() {
         let adapter = RootstockAdapter::new("http://127.0.0.1:59999".into(), "testnet".into());
 
-        // Shadow mode (no btc_tx_hash) -> returns Ok(true)
-        assert!(adapter.verify_state_proof(json!({})).await.unwrap());
+        // No btc_tx_hash -> fails closed
+        assert!(!adapter.verify_state_proof(json!({})).await.unwrap());
 
         // Mismatched raw_tx_hex -> returns Ok(false)
         let proof_bad = json!({
