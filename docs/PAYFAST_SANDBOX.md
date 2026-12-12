@@ -39,9 +39,9 @@ the durable claim store.
 
 ## Signature rules
 
-Checkout fields are signed in the documented order (merchant id, merchant key,
+Checkout fields are signed in the documented order: the merchant identifiers,
 return/cancel/notify URLs, names, email, payment id, amount, item, custom
-fields, confirmation). ITN fields are signed in the **exact order received**,
+fields, confirmation. ITN fields are signed in the **exact order received**,
 stopping at `signature`.
 
 - Skip blank values.
