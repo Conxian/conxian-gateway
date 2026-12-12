@@ -9,8 +9,8 @@ Date: 2026-12-12
 |---|---|---|
 | Paystack | Implemented, opt-in | `internal/api/src/paystack_checkout.rs`, `mor_webhook.rs` |
 | Payfast | Implemented, sandbox-first, opt-in (PR #1351) | `internal/api/src/payfast.rs`, `docs/PAYFAST_SANDBOX.md` |
-| Apple Pay | Not implemented | This document |
-| Google Pay | Not implemented | This document |
+| Apple Pay | Available via Paystack hosted checkout; activation pending | `docs/PAYSTACK_WALLETS.md` |
+| Google Pay | Available via Paystack hosted checkout; activation pending | `docs/PAYSTACK_WALLETS.md` |
 
 The gateway already has the pieces a wallet rail needs: server-side pricing, one-time
 claim tokens, a durable key store, and fail-closed configuration. A wallet rail should
@@ -24,7 +24,8 @@ through a processor.
 1. **PSP-hosted wallets (preferred first step).** Paystack, Paddle, or another PSP
    presents Apple Pay / Google Pay inside its hosted checkout. The gateway keeps the
    existing checkout + claim flow and adds no card data. This is the smallest change
-   and the lowest PCI scope.
+   and the lowest PCI scope. Paystack supports both wallets, including South African
+   cards; see `docs/PAYSTACK_WALLETS.md` for the activation runbook.
 2. **Direct wallet integration.** The gateway (or a payment service) creates the
    `ApplePaySession` / `PaymentDataRequest`, receives the encrypted wallet token, and
    forwards it to a processor that can decrypt or accept it. This needs merchant
@@ -33,7 +34,7 @@ through a processor.
 Confirm with the chosen PSP whether Apple Pay and Google Pay are enabled for the
 Conxian account, currency (ZAR), and channel before building a direct integration.
 
-## Apple Pay enrollment checklist
+## Apple Pay direct-integration checklist (optional)
 
 The D-U-N-S number is required for organization enrollment. It is sealed in the
 organization vault as `conxian-duns-number`.
@@ -72,7 +73,7 @@ organization vault as `conxian-duns-number`.
 - [ ] Domain verification fails closed for unlisted origins.
 - [ ] No card or wallet token is logged.
 
-## Google Pay enrollment checklist
+## Google Pay direct-integration checklist (optional)
 
 ### Account and identifiers
 
