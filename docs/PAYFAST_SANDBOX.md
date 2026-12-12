@@ -57,6 +57,15 @@ stopping at `signature`.
 4. Payfast posts the ITN to `/billing/payfast/itn`. The gateway verifies the signature, merchant id, `payment_status=COMPLETE`, and amount; confirms server-to-server at `/eng/query/validate` and requires `VALID`; then marks the claim paid (idempotent on `pf_payment_id`).
 5. The return page calls `POST /billing/payfast/claim` with `{ claim_token, m_payment_id }` and receives the managed key once.
 
+## Wallet methods
+
+Payfast's hosted payment page supports Apple Pay and Google Pay alongside cards,
+Instant EFT, QR, and other methods. No gateway code change is required: enable the
+wallets in the Payfast dashboard for the merchant account, and the hosted form shows
+them when the customer's device supports them. Payfast lists Apple Pay and Google Pay
+at 3.2% + R2.00 per transaction (2026-12-12). This is the fastest wallet path while
+the Paystack account is pending.
+
 ## Sandbox test
 
 1. Create sandbox merchant credentials in the Payfast sandbox dashboard and set a passphrase.
