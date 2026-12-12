@@ -4,9 +4,9 @@ use tracing::debug;
 
 /// RISC Zero STF (State Transition Function) verifier using risc0-zkvm v3.0.5.
 ///
-/// Only the Bonsai proving service is wired. The simulated, local, and
-/// Boundless paths were placeholders that returned success without verifying a
-/// proof; they now fail closed until a real verifier is implemented.
+/// Only the Bonsai proving service is wired. The local and Boundless paths do
+/// not verify a proof, so they fail closed until a real verifier is
+/// implemented. There is no simulation success path.
 pub struct Risc0StfVerifier {
     pub mode: Risc0Mode,
     pub bonsai_api_url: Option<String>,
