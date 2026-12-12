@@ -29,6 +29,10 @@ on:
         description: 'Git ref to deploy (default: the triggering ref)'
         required: false
         default: ''
+      billing_btc_usd_reference:
+        description: 'USD per BTC reference; writes /etc/conxian-gateway.env when supplied'
+        required: false
+        default: ''
 
 permissions:
   # `contents: write` is only for publishing the deployment manifest to the
@@ -99,6 +103,23 @@ jobs:
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "${HOST}" >> ~/.ssh/known_hosts 2>/dev/null
 
+      - name: Apply the billing reference when supplied
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.billing_btc_usd_reference != '' }}
+        env:
+          HOST: ${{ secrets.DO_DEPLOY_HOST }}
+          USER: ${{ secrets.DO_DEPLOY_USER }}
+          REF: ${{ inputs.billing_btc_usd_reference }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${REF}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+            echo "::error::billing_btc_usd_reference must be a positive decimal" >&2
+            exit 1
+          fi
+          ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" \
+            "grep -q '^BILLING_BTC_USD_REFERENCE=' /etc/conxian-gateway.env \
+              && sed -i 's|^BILLING_BTC_USD_REFERENCE=.*|BILLING_BTC_USD_REFERENCE=${REF}|' /etc/conxian-gateway.env \
+              || echo 'BILLING_BTC_USD_REFERENCE=${REF}' >> /etc/conxian-gateway.env"
+
       - name: Preflight billing pricing configuration
         env:
           HOST: ${{ secrets.DO_DEPLOY_HOST }}
@@ -110,7 +131,7 @@ jobs:
           # declares one.
           ssh -i ~/.ssh/id_deploy "${USER}@${HOST}" \
             'grep -Eq "^BILLING_BTC_USD_REFERENCE=.+" /etc/conxian-gateway.env' \
-            || { echo "::error::/etc/conxian-gateway.env has no BILLING_BTC_USD_REFERENCE; set it (USD per BTC) before deploying, or /billing/quote will return 503 for indie/business/pro." >&2; exit 1; }
+            || { echo "::error::/etc/conxian-gateway.env has no BILLING_BTC_USD_REFERENCE; set it (USD per BTC) before deploying, or rerun with -f billing_btc_usd_reference=<USD per BTC>." >&2; exit 1; }
 
       - name: Install and restart
         env:
