@@ -12,7 +12,7 @@ use num_traits::Zero;
 use secp256k1::{schnorr, Message, Secp256k1, SecretKey, XOnlyPublicKey};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 #[cfg(test)]
 use std::cmp::Ordering;
@@ -506,14 +506,15 @@ impl ChainAdapter for BabylonAdapter {
         format!("babylon:{}", self.network)
     }
 
-    async fn prepare_unsigned_transaction(&self, tx_details: Value) -> ConxianResult<Value> {
-        info!(chain = "babylon", "Preparing staking transaction");
-        Ok(json!({
-            "chain": "babylon",
-            "status": "prepared",
-            "payload": tx_details,
-            "type": "staking"
-        }))
+    async fn prepare_unsigned_transaction(&self, _tx_details: Value) -> ConxianResult<Value> {
+        warn!(
+            chain = "babylon",
+            "Babylon staking transaction preparation requires a connected Babylon API and staking parameters"
+        );
+        Err(ConxianError::Api(
+            "Babylon staking transaction preparation requires a connected Babylon API and staking parameters"
+                .to_string(),
+        ))
     }
 
     async fn verify_state_proof(&self, proof_metadata: Value) -> ConxianResult<bool> {

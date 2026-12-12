@@ -1,9 +1,9 @@
 use crate::bitcoin::rpc::BitcoinRpc;
 use async_trait::async_trait;
-use conxian_core::{ChainAdapter, ConxianResult};
-use serde_json::{json, Value};
+use conxian_core::{ChainAdapter, ConxianError, ConxianResult};
+use serde_json::Value;
 use std::sync::Arc;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 /// Protocol Adapter for Liquid Network (Pilot Lane - CON-710)
 pub struct LiquidAdapter {
@@ -28,16 +28,15 @@ impl ChainAdapter for LiquidAdapter {
         format!("liquid:{}", self.network)
     }
 
-    async fn prepare_unsigned_transaction(&self, tx_details: Value) -> ConxianResult<Value> {
-        info!(chain = "liquid", "Preparing unsigned transaction");
-        // Pilot implementation: return a prepared skeleton for Elements-based UTXO
-        Ok(json!({
-            "chain": "liquid",
-            "status": "prepared",
-            "payload": tx_details,
-            "confidential": true,
-            "version": "elements-v1"
-        }))
+    async fn prepare_unsigned_transaction(&self, _tx_details: Value) -> ConxianResult<Value> {
+        warn!(
+            chain = "liquid",
+            network = %self.network,
+            "Liquid unsigned transaction preparation is disabled until a PSET builder and confidential-UTXO selector are wired"
+        );
+        Err(ConxianError::Api(
+            "Liquid unsigned transaction preparation requires a PSET builder".to_string(),
+        ))
     }
 
     async fn verify_state_proof(&self, _proof_metadata: Value) -> ConxianResult<bool> {
@@ -58,6 +57,7 @@ mod tests {
     use crate::bitcoin::rpc::BitcoinRpc;
     use async_trait::async_trait;
     use conxian_core::BlockInfo;
+    use serde_json::json;
 
     struct TestRpc {
         height: u64,
@@ -103,18 +103,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn liquid_adapter_prepare_unsigned_transaction() {
+    async fn liquid_adapter_prepare_fails_closed() {
         let adapter = LiquidAdapter::new(Arc::new(TestRpc { height: 0 }), "testnet".to_string());
-        let tx_details = json!({"amount": 5000, "asset_id": "6f028205edd8e177055080615210294f52e42d2e321e2935c5b3eab393a26a4b"});
-        let result = adapter
-            .prepare_unsigned_transaction(tx_details.clone())
+        let err = adapter
+            .prepare_unsigned_transaction(json!({"amount": 5000}))
             .await
-            .unwrap();
-
-        assert_eq!(result["chain"], "liquid");
-        assert_eq!(result["status"], "prepared");
-        assert_eq!(result["confidential"], true);
-        assert_eq!(result["version"], "elements-v1");
-        assert_eq!(result["payload"], tx_details);
+            .unwrap_err();
+        assert!(
+            matches!(err, ConxianError::Api(_)),
+            "expected Api error, got {err:?}"
+        );
     }
 }
