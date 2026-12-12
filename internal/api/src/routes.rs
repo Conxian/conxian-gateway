@@ -81,6 +81,9 @@ pub async fn init_managed_store() -> Result<(), String> {
     crate::paystack_claim_store::set_global(Some(std::sync::Arc::new(
         crate::paystack_claim_store::PaystackClaimStore::new(pool.clone()),
     )));
+    crate::payfast_claim_store::set_global(Some(std::sync::Arc::new(
+        crate::payfast_claim_store::PayfastClaimStore::new(pool.clone()),
+    )));
     crate::paystack_checkout::set_key_store(mor_key_store_from_env());
     crate::metered_charge_store::set_global(Some(std::sync::Arc::new(
         crate::metered_charge_store::MeteredChargeStore::new(pool),
@@ -196,6 +199,17 @@ pub fn configure_routes(
         .route(
             "/billing/paystack/recover",
             post(crate::paystack_checkout::recover_handler),
+        )
+        // Payfast hosted checkout: a signed form POST. The ITN marks the
+        // one-time claim paid; the return page exchanges the claim token.
+        .route(
+            "/billing/payfast/checkout",
+            post(crate::payfast::checkout_handler),
+        )
+        .route("/billing/payfast/itn", post(crate::payfast::itn_handler))
+        .route(
+            "/billing/payfast/claim",
+            post(crate::payfast::claim_handler),
         )
         .route("/billing/balance", get(crate::billing::balance_handler))
         // Protocol-fee meter (#974): the market SDK posts a priced fee report
