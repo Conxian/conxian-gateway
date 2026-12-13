@@ -208,7 +208,6 @@ pub fn configure_routes(
             "/billing/payfast/claim",
             post(crate::payfast::claim_handler),
         )
-        .route("/billing/balance", get(crate::billing::balance_handler))
         // Protocol-fee meter (#974): the market SDK posts a priced fee report
         // here after each settlement; the GET returns the gateway's own
         // aggregated report. Read-only accounting — no value moves.
@@ -517,6 +516,10 @@ pub fn configure_routes(
             Router::new(),
             crate::route_registry::MANAGED_AGENT_ROUTES,
         ))
+        // Tenant credit balance. Authenticated and scoped to the caller's own
+        // tenant via `TenantContext` (previously published as authenticated but
+        // mounted unauthenticated — cross-tenant read).
+        .route("/billing/balance", get(crate::billing::balance_handler))
         .layer(middleware::from_fn_with_state(
             managed_auth.clone(),
             managed_auth_middleware,
