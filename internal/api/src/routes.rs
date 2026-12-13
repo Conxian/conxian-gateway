@@ -501,6 +501,37 @@ pub fn configure_routes(
         None => Router::new(),
     };
 
+    // Non-custodial liquidity lease quote/policy. Off by default: mounted only
+    // when `LIQUIDITY_LEASE_ENABLED` is truthy. The surface validates and prices
+    // a proposed lease; it never opens channels, holds keys, or moves funds.
+    let liquidity_lease_routes = if crate::liquidity_lease::enabled() {
+        let token_for_lease = api_token.clone();
+        let policy_for_lease = m2m_policy.clone();
+        let lease_policy = std::sync::Arc::new(crate::liquidity_lease::LeasePolicy::from_env());
+        Router::new()
+            .route(
+                "/liquidity/lease/policy",
+                get(crate::liquidity_lease::policy_handler),
+            )
+            .route(
+                "/liquidity/lease/quote",
+                post(crate::liquidity_lease::quote_handler),
+            )
+            .layer(axum::Extension(lease_policy))
+            .layer(middleware::from_fn(move |req, next| {
+                auth_middleware(
+                    req,
+                    next,
+                    token_for_lease.clone(),
+                    policy_for_lease.clone(),
+                    server_start,
+                    token_ttl_seconds,
+                )
+            }))
+    } else {
+        Router::new()
+    };
+
     // Bitflow is the second registered venue. Same posture as ALEX: bearer
     // authenticated, no paid/x402 boundary, preparation only, execution stably
     // disabled.
@@ -675,6 +706,7 @@ pub fn configure_routes(
                 .merge(device_routes)
                 .merge(contribution_routes)
                 .merge(liquidity_routes)
+                .merge(liquidity_lease_routes)
                 .merge(payment_routes),
         )
         .nest("/admin/v1", admin_routes)

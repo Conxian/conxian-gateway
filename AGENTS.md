@@ -21,6 +21,13 @@
 - `.openhands/` holds agent memory and session state. It is gitignored and must never be staged.
 - Stage explicit paths; never use `git add -A` or `git add .` in this repository. Secret scanning is a backstop, not a licence to stage everything.
 
+## Community liquidity policy
+- Community liquidity is **procured as a service**, not raised as capital. The only approved mechanism is a non-custodial Lightning channel lease (Lightning Pool / Amboss Magma) or a licensed partner, per RFC-042R (`BOS-DEC-2026-12-09-RFC042`, `conxian-business#2681`).
+- No community bond, pooled commitment, fee-share, transferable receipt, principal-plus-return, or token. `internal/api/src/liquidity_lease.rs` rejects those structures by construction.
+- The gateway never custodies lease funds; the counterparty keeps keys and can close the channel unilaterally. The lease surface only validates and prices; it never opens channels or moves sats.
+- Professional/accredited counterparties only for fee-bearing leases until a written SA counsel opinion (`conxian-business#2682`) and, if retail is required, a licensed partner.
+- `LIQUIDITY_LEASE_ENABLED` mounts the read-only policy/quote routes; default off. `LIQUIDITY_LEASE_POLICY_JSON` overrides the conservative default.
+
 ## Current State
 - **Version**: v0.1.5 (Cargo.toml)
 - **lib-conxian-core**: v0.3.3 line (pinned by exact full-SHA `rev` to the `dev` commit after the v0.3.3 tag; published to crates.io)

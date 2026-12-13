@@ -3,13 +3,13 @@
   "issue": "conxian-gateway#1196",
   "summary": {
     "router_blocks": 6,
-    "mounted_operations": 139,
+    "mounted_operations": 141,
     "openapi_paths": 39,
     "openapi_operations": 41,
     "published_not_mounted": 0,
     "gated_operations": 13,
     "registered_not_live": 6,
-    "mounted_not_published": 80
+    "mounted_not_published": 82
   },
   "nests": [
     "/admin/v1",
@@ -360,6 +360,16 @@
     {
       "router": "private_routes",
       "path": "/iso20022/payment",
+      "method": "post"
+    },
+    {
+      "router": "private_routes",
+      "path": "/liquidity/lease/policy",
+      "method": "get"
+    },
+    {
+      "router": "private_routes",
+      "path": "/liquidity/lease/quote",
       "method": "post"
     },
     {
