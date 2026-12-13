@@ -52,6 +52,18 @@ class ResidueScanTests(unittest.TestCase):
         self.assertTrue(report.passed)
         self.assertEqual(report.token(), "Residue scan result: PASS")
 
+    def test_vendored_snapshot_is_not_scanned(self) -> None:
+        tmp, base, head = make_repo(
+            {"src/lib.rs": "pub fn a() {}\n"},
+            {
+                "src/lib.rs": "pub fn a() {}\npub fn b() {}\n",
+                "vendor/upstream/src/lib.rs": "pub fn c() { todo!() }\n",
+            },
+        )
+        report = residue.scan(base, head, tmp)
+        self.assertTrue(report.passed)
+        self.assertNotIn("vendor/upstream/src/lib.rs", report.scanned_files)
+
     def test_todo_macro_blocks(self) -> None:
         tmp, base, head = make_repo(
             {"src/lib.rs": "pub fn a() {}\n"},
