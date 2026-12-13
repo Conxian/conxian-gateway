@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[cfg(unix)]
@@ -30,12 +30,29 @@ const MAX_POLICY_FILE_BYTES: u64 = 64 * 1024;
 /// bytes as the BIP340 message directly; it does not hash or encode them again.
 #[derive(Debug, Clone)]
 pub struct Bip340IssuerPolicy {
-    issuers: BTreeMap<String, XOnlyPublicKey>,
+    issuers: BTreeMap<String, PinnedIssuer>,
+}
+
+#[derive(Debug, Clone)]
+struct PinnedIssuer {
+    public_key: XOnlyPublicKey,
+    schemas: BTreeSet<String>,
 }
 
 impl Bip340IssuerPolicy {
     pub fn issuer_count(&self) -> usize {
         self.issuers.len()
+    }
+
+    /// Whether `issuer` may issue a contract of `schema`.
+    ///
+    /// An empty allowlist means the issuer is not schema-restricted; a
+    /// non-empty allowlist is exact and case-insensitive.
+    pub fn allows_schema(&self, issuer: &str, schema: &str) -> bool {
+        let Some(pinned) = self.issuers.get(issuer) else {
+            return false;
+        };
+        pinned.schemas.is_empty() || pinned.schemas.contains(&schema.to_ascii_lowercase())
     }
 }
 
@@ -56,6 +73,12 @@ pub enum IssuerPolicyError {
     InvalidIdentity,
     #[error("duplicate RGB issuer identity: {0}")]
     DuplicateIdentity(String),
+    #[error("RGB issuer {identity} declares an empty schema name")]
+    EmptySchema { identity: String },
+    #[error("RGB issuer {identity} declares an invalid schema name: {schema}")]
+    InvalidSchema { identity: String, schema: String },
+    #[error("RGB issuer {identity} declares a duplicate schema: {schema}")]
+    DuplicateSchema { identity: String, schema: String },
     #[error("unsupported RGB issuer algorithm for identity {identity}: {algorithm}")]
     UnsupportedAlgorithm { identity: String, algorithm: String },
     #[error("invalid BIP340 x-only public key for RGB issuer identity {0}")]
@@ -89,6 +112,8 @@ struct PolicyIssuer {
     identity: String,
     algorithm: String,
     xonly_public_key_hex: String,
+    #[serde(default)]
+    schemas: Vec<String>,
 }
 
 impl Bip340IssuerPolicy {
@@ -116,8 +141,15 @@ impl Bip340IssuerPolicy {
                 .ok_or_else(|| IssuerPolicyError::InvalidPublicKey(issuer.identity.clone()))?;
             let public_key = XOnlyPublicKey::from_slice(&key_bytes)
                 .map_err(|_| IssuerPolicyError::InvalidPublicKey(issuer.identity.clone()))?;
+            let schemas = parse_schemas(&issuer.identity, &issuer.schemas)?;
             if issuers
-                .insert(issuer.identity.clone(), public_key)
+                .insert(
+                    issuer.identity.clone(),
+                    PinnedIssuer {
+                        public_key,
+                        schemas,
+                    },
+                )
                 .is_some()
             {
                 return Err(IssuerPolicyError::DuplicateIdentity(issuer.identity));
@@ -168,10 +200,11 @@ impl Bip340IssuerPolicy {
 
 impl IssuerSignatureValidator for Bip340IssuerPolicy {
     fn validate(&self, articles_id: &[u8], issuer: &str, signature: &[u8]) -> Result<(), String> {
-        let public_key = self
+        let public_key = &self
             .issuers
             .get(issuer)
-            .ok_or_else(|| "RGB issuer identity is not pinned by policy".to_string())?;
+            .ok_or_else(|| "RGB issuer identity is not pinned by policy".to_string())?
+            .public_key;
         let message_bytes: [u8; CALLBACK_MESSAGE_BYTES] = articles_id
             .try_into()
             .map_err(|_| "RGB issuer callback message must be exactly 32 bytes".to_string())?;
@@ -199,6 +232,33 @@ fn validate_identity(identity: &str) -> Result<(), IssuerPolicyError> {
         return Err(IssuerPolicyError::InvalidIdentity);
     }
     Ok(())
+}
+
+fn parse_schemas(
+    identity: &str,
+    schemas: &[String],
+) -> Result<BTreeSet<String>, IssuerPolicyError> {
+    let mut parsed = BTreeSet::new();
+    for schema in schemas {
+        if schema.is_empty() {
+            return Err(IssuerPolicyError::EmptySchema {
+                identity: identity.to_string(),
+            });
+        }
+        if !schema.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
+            return Err(IssuerPolicyError::InvalidSchema {
+                identity: identity.to_string(),
+                schema: schema.clone(),
+            });
+        }
+        if !parsed.insert(schema.to_ascii_lowercase()) {
+            return Err(IssuerPolicyError::DuplicateSchema {
+                identity: identity.to_string(),
+                schema: schema.clone(),
+            });
+        }
+    }
+    Ok(parsed)
 }
 
 fn decode_public_key(value: &str) -> Option<[u8; BIP340_PUBLIC_KEY_BYTES]> {
@@ -510,5 +570,57 @@ mod tests {
         assert!(RejectIssuerSignatures
             .validate(&[0u8; 32], IDENTITY, &[0u8; 64])
             .is_err());
+    }
+}
+
+#[cfg(test)]
+mod schema_policy_tests {
+    use super::*;
+    use secp256k1::{Keypair, SecretKey};
+
+    const IDENTITY: &str = "did:example:conxian-rgb-issuer";
+
+    fn key_hex(byte: u8) -> String {
+        let secp = Secp256k1::new();
+        let sk = SecretKey::from_slice(&[byte; 32]).unwrap();
+        let keypair = Keypair::from_secret_key(&secp, &sk);
+        hex::encode_upper(XOnlyPublicKey::from_keypair(&keypair).0.serialize())
+    }
+
+    fn policy_with(schemas_json: &str) -> String {
+        format!(
+            r#"{{"version":1,"issuers":[{{"identity":"{IDENTITY}","algorithm":"{BIP340_ALGORITHM}","xonly_public_key_hex":"{}","schemas":{schemas_json}}}]}}"#,
+            key_hex(0x22)
+        )
+    }
+
+    #[test]
+    fn allowlist_is_enforced_case_insensitively() {
+        let policy =
+            Bip340IssuerPolicy::from_json_str(&policy_with(r#"["RGB20","rgb21"]"#)).unwrap();
+        assert!(policy.allows_schema(IDENTITY, "rgb20"));
+        assert!(policy.allows_schema(IDENTITY, "RGB21"));
+        assert!(!policy.allows_schema(IDENTITY, "rgb25"));
+        assert!(!policy.allows_schema("did:example:other", "rgb20"));
+    }
+
+    #[test]
+    fn absent_allowlist_does_not_restrict() {
+        let json = format!(
+            r#"{{"version":1,"issuers":[{{"identity":"{IDENTITY}","algorithm":"{BIP340_ALGORITHM}","xonly_public_key_hex":"{}"}}]}}"#,
+            key_hex(0x22)
+        );
+        let policy = Bip340IssuerPolicy::from_json_str(&json).unwrap();
+        assert!(policy.allows_schema(IDENTITY, "rgb25"));
+    }
+
+    #[test]
+    fn malformed_schema_entries_are_rejected() {
+        for schemas in [r#"[""]"#, r#"["rgb20","RGB20"]"#, r#"["rgb\u0007"]"#] {
+            assert!(
+                Bip340IssuerPolicy::from_json_str(&policy_with(schemas)).is_err(),
+                "schemas {schemas} should be rejected"
+            );
+        }
     }
 }
