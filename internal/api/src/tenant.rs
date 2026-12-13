@@ -284,24 +284,38 @@ impl ManagedAuth {
 
         let sentinel = Sentinel::new(registry.secret_values());
 
-        // Durable audit log when configured; otherwise a bounded in-memory ring.
-        // A file-open failure falls back to in-memory rather than failing startup.
-        let audit: Arc<dyn AuditSink> = match std::env::var("AUDIT_LOG_PATH")
-            .ok()
-            .filter(|path| !path.trim().is_empty())
-        {
-            Some(path) => match FileAuditSink::open(&path) {
-                Ok(sink) => Arc::new(sink),
-                Err(err) => {
+        // Shared Postgres sink when selected at startup; otherwise a durable
+        // file when configured, else a bounded in-memory ring. A file-open
+        // failure falls back to in-memory rather than failing startup.
+        let audit: Arc<dyn AuditSink> = if crate::audit::shared_backend_requested() {
+            match crate::audit::global_audit_sink() {
+                Some(sink) => sink,
+                None => {
                     warn!(
-                        error = %err,
-                        path = %path,
-                        "Audit file sink unavailable; using in-memory sink"
+                        "AUDIT_BACKEND requests a shared audit sink but none was \
+                         initialised; using in-memory (degraded)"
                     );
                     Arc::new(InMemoryAuditSink::new(DEFAULT_AUDIT_CAPACITY))
                 }
-            },
-            None => Arc::new(InMemoryAuditSink::new(DEFAULT_AUDIT_CAPACITY)),
+            }
+        } else {
+            match std::env::var("AUDIT_LOG_PATH")
+                .ok()
+                .filter(|path| !path.trim().is_empty())
+            {
+                Some(path) => match FileAuditSink::open(&path) {
+                    Ok(sink) => Arc::new(sink),
+                    Err(err) => {
+                        warn!(
+                            error = %err,
+                            path = %path,
+                            "Audit file sink unavailable; using in-memory sink"
+                        );
+                        Arc::new(InMemoryAuditSink::new(DEFAULT_AUDIT_CAPACITY))
+                    }
+                },
+                None => Arc::new(InMemoryAuditSink::new(DEFAULT_AUDIT_CAPACITY)),
+            }
         };
 
         Self {
