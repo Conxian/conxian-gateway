@@ -261,7 +261,10 @@ pub async fn x402_filter(
                         headers,
                         Json(json!({
                             "error": "Payment Required",
+                            // Canonical L402 code; `code` is kept for existing clients.
                             "code": "x402_required",
+                            "canonical_code": "l402_required",
+                            "rail": "l402",
                             "challenge": issued.challenge,
                             "invoice": issued.bolt11,
                             "amount_satoshi": issued.amount_satoshi,
