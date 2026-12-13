@@ -38,6 +38,14 @@ fn exact_subtotal(relay: u64, rwa: u64, settlement: u64) -> u64 {
         + settlement * SETTLEMENT_OP_COST_CENTS
 }
 
+/// Independent statement of the rate card: the discount covers the relay
+/// messages above the threshold only, so the marginal message is never free.
+fn expected_metered_cost(relay: u64, rwa: u64, settlement: u64) -> u64 {
+    let above = relay.saturating_sub(ENTERPRISE_RELAY_THRESHOLD);
+    let discount = above * RELAY_MESSAGE_COST_CENTS * ENTERPRISE_DISCOUNT_BPS / 10_000;
+    exact_subtotal(relay, rwa, settlement) - discount
+}
+
 #[test]
 fn zero_usage_costs_nothing() {
     assert_eq!(metered_cost_cents(0, 0, 0), 0);
@@ -63,58 +71,67 @@ fn cost_is_exactly_the_rate_card_below_the_enterprise_threshold() {
 }
 
 #[test]
-fn cost_is_monotonic_in_each_counter_within_a_regime() {
+fn cost_is_monotonic_in_every_counter_across_the_threshold() {
     let mut rng = Rng(0x5EED_1234_ABCD_0002);
     for _ in 0..5_000 {
-        let relay = rng.below(ENTERPRISE_RELAY_THRESHOLD - 1);
+        let relay = rng.below(3 * ENTERPRISE_RELAY_THRESHOLD);
         let rwa = rng.below(20_000);
         let settlement = rng.below(20_000);
         let base = metered_cost_cents(relay, rwa, settlement);
-        assert!(metered_cost_cents(relay + 1, rwa, settlement) >= base);
-        assert!(metered_cost_cents(relay, rwa + 1, settlement) >= base);
-        assert!(metered_cost_cents(relay, rwa, settlement + 1) >= base);
-
-        let relay = ENTERPRISE_RELAY_THRESHOLD + rng.below(1_000_000);
-        let base = metered_cost_cents(relay, rwa, settlement);
-        assert!(metered_cost_cents(relay + 1, rwa, settlement) >= base);
+        assert!(
+            metered_cost_cents(relay + 1, rwa, settlement) >= base,
+            "relay={relay} rwa={rwa} settlement={settlement}"
+        );
         assert!(metered_cost_cents(relay, rwa + 1, settlement) >= base);
         assert!(metered_cost_cents(relay, rwa, settlement + 1) >= base);
     }
 }
 
 #[test]
-fn enterprise_discount_is_exactly_the_configured_share_of_the_subtotal() {
-    let mut rng = Rng(0x5EED_1234_ABCD_0003);
-    for _ in 0..2_000 {
-        let relay = ENTERPRISE_RELAY_THRESHOLD + rng.below(2_000_000);
-        let rwa = rng.below(20_000);
-        let settlement = rng.below(20_000);
-        let subtotal = exact_subtotal(relay, rwa, settlement);
+fn cost_matches_the_marginal_tier_oracle() {
+    let mut rng = Rng(0x5EED_1234_ABCD_0008);
+    for _ in 0..5_000 {
+        let relay = rng.below(3 * ENTERPRISE_RELAY_THRESHOLD);
+        let rwa = rng.below(50_000);
+        let settlement = rng.below(50_000);
         assert_eq!(
             metered_cost_cents(relay, rwa, settlement),
-            subtotal - subtotal * ENTERPRISE_DISCOUNT_BPS / 10_000
+            expected_metered_cost(relay, rwa, settlement),
+            "relay={relay} rwa={rwa} settlement={settlement}"
         );
     }
 }
 
-/// Characterisation of a pricing cliff, not an endorsement of it.
-///
-/// The discount applies to the whole subtotal at the threshold, so message
-/// `ENTERPRISE_RELAY_THRESHOLD` has a negative marginal price: a tenant at
-/// 99,999 relay messages is billed more than one at 100,000. Pinned here so a
-/// pricing fix cannot land silently; gateway #1469 records the decision.
 #[test]
-fn crossing_the_enterprise_threshold_lowers_the_bill() {
+fn enterprise_discount_is_the_configured_share_of_the_marginal_messages() {
+    let mut rng = Rng(0x5EED_1234_ABCD_0003);
+    for _ in 0..2_000 {
+        let above = rng.below(2_000_000);
+        let relay = ENTERPRISE_RELAY_THRESHOLD + above;
+        let rwa = rng.below(20_000);
+        let settlement = rng.below(20_000);
+        let discounted = above * RELAY_MESSAGE_COST_CENTS * ENTERPRISE_DISCOUNT_BPS / 10_000;
+        assert_eq!(
+            metered_cost_cents(relay, rwa, settlement),
+            exact_subtotal(relay, rwa, settlement) - discounted
+        );
+    }
+}
+
+/// The threshold must not be a cliff.
+///
+/// Before gateway #1469 the discount covered the whole subtotal at the
+/// threshold, so message `ENTERPRISE_RELAY_THRESHOLD` carried a negative price
+/// and a tenant at 99,999 was billed more than one at 100,000. The bill is now
+/// continuous at the boundary and rises by exactly one message everywhere.
+#[test]
+fn crossing_the_enterprise_threshold_never_lowers_the_bill() {
     let just_below = metered_cost_cents(ENTERPRISE_RELAY_THRESHOLD - 1, 0, 0);
     let at_threshold = metered_cost_cents(ENTERPRISE_RELAY_THRESHOLD, 0, 0);
-    assert!(
-        at_threshold < just_below,
-        "expected the documented cliff: {at_threshold} < {just_below}"
-    );
-    assert_eq!(
-        just_below - at_threshold,
-        ENTERPRISE_RELAY_THRESHOLD * ENTERPRISE_DISCOUNT_BPS / 10_000 - RELAY_MESSAGE_COST_CENTS
-    );
+    let just_above = metered_cost_cents(ENTERPRISE_RELAY_THRESHOLD + 1, 0, 0);
+    assert!(at_threshold > just_below, "{at_threshold} <= {just_below}");
+    assert!(just_above >= at_threshold, "{just_above} < {at_threshold}");
+    assert_eq!(at_threshold - just_below, RELAY_MESSAGE_COST_CENTS);
 }
 
 #[test]
@@ -122,10 +139,10 @@ fn realistic_volumes_never_saturate() {
     // 1e9 relay messages is 10,000x the enterprise threshold and still three
     // orders of magnitude inside u64 cents.
     let relay = 1_000_000_000u64;
-    assert_eq!(metered_cost_cents(relay, 1_000_000, 1_000_000), {
-        let subtotal = exact_subtotal(relay, 1_000_000, 1_000_000);
-        subtotal - subtotal * ENTERPRISE_DISCOUNT_BPS / 10_000
-    });
+    assert_eq!(
+        metered_cost_cents(relay, 1_000_000, 1_000_000),
+        expected_metered_cost(relay, 1_000_000, 1_000_000)
+    );
 }
 
 #[test]
