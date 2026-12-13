@@ -534,6 +534,27 @@ impl ChainAdapter for BabylonAdapter {
             }
         }
 
+        // G-BB1: weighted finality-gadget quorum. When the caller supplies
+        // votes, the 2/3 threshold is proven cryptographically rather than
+        // inferred from a proof-type string.
+        if let Some(votes_value) = proof_metadata.get("finality_gadget_votes") {
+            let (Some(block_hash), Some(total_power)) = (
+                proof_metadata["block_hash"].as_str(),
+                proof_metadata["total_voting_power"].as_u64(),
+            ) else {
+                return Ok(false);
+            };
+            let votes: Vec<FinalityProviderVote> = match serde_json::from_value(votes_value.clone())
+            {
+                Ok(votes) => votes,
+                Err(_) => return Ok(false),
+            };
+            if !verify_finality_gadget(&votes, block_hash, total_power) {
+                warn!(chain = "babylon", "finality-gadget quorum not met");
+                return Ok(false);
+            }
+        }
+
         // If a Babylon source is configured, require explicit BTC height
         // metadata and use the canonical tip for the bounded recency check.
         if self.header_source.is_some() {
@@ -608,6 +629,40 @@ pub fn verify_eots_signature(pubkey_hex: &str, block_hash: &str, sig_hex: &str) 
     let msg = Message::from_digest(msg_hash);
 
     secp.verify_schnorr(&sig, &msg, &pubkey).is_ok()
+}
+
+/// One finality provider's vote in a Babylon finality-gadget round.
+#[derive(Debug, Clone, Deserialize)]
+pub struct FinalityProviderVote {
+    pub provider_pubkey: String,
+    pub eots_signature: String,
+    pub voting_power: u64,
+}
+
+/// Verify a weighted ≥2/3 finality-gadget quorum over `block_hash`.
+///
+/// Each vote must be a valid EOTS signature by its provider; duplicate
+/// providers count once and invalid signatures are ignored. The quorum is
+/// computed from the verified set, never from a caller-supplied count.
+pub fn verify_finality_gadget(
+    votes: &[FinalityProviderVote],
+    block_hash: &str,
+    total_voting_power: u64,
+) -> bool {
+    if total_voting_power == 0 {
+        return false;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut valid_power: u128 = 0;
+    for vote in votes {
+        if vote.voting_power == 0 || !seen.insert(vote.provider_pubkey.as_str()) {
+            continue;
+        }
+        if verify_eots_signature(&vote.provider_pubkey, block_hash, &vote.eots_signature) {
+            valid_power += u128::from(vote.voting_power);
+        }
+    }
+    valid_power * 3 >= u128::from(total_voting_power) * 2
 }
 
 /// The order `n` of the secp256k1 scalar field.
@@ -1934,5 +1989,80 @@ mod tests {
             let back: StakingLifecycle = serde_json::from_str(&json).unwrap();
             assert_eq!(back, state);
         }
+    }
+}
+
+#[cfg(test)]
+mod finality_gadget_tests {
+    use super::*;
+    use secp256k1::Keypair;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn provider(secp: &Secp256k1<secp256k1::All>, byte: u8) -> (String, Keypair) {
+        let sk = SecretKey::from_slice(&[byte; 32]).expect("valid scalar");
+        let keypair = Keypair::from_secret_key(secp, &sk);
+        (hex(&keypair.x_only_public_key().0.serialize()), keypair)
+    }
+
+    fn eots_signature(
+        secp: &Secp256k1<secp256k1::All>,
+        keypair: &Keypair,
+        block_hash: &str,
+    ) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(keypair.x_only_public_key().0.serialize());
+        hasher.update(block_hash.as_bytes());
+        let digest: [u8; 32] = hasher.finalize().into();
+        let signature = secp.sign_schnorr_no_aux_rand(&Message::from_digest(digest), keypair);
+        hex(&signature.serialize())
+    }
+
+    #[test]
+    fn two_of_three_voting_power_reaches_quorum() {
+        let secp = Secp256k1::new();
+        let block_hash = "0000000000000000000000000000000000000000000000000000000000000001";
+        let (p1, k1) = provider(&secp, 1);
+        let (p2, k2) = provider(&secp, 2);
+        let votes = vec![
+            FinalityProviderVote {
+                provider_pubkey: p1,
+                eots_signature: eots_signature(&secp, &k1, block_hash),
+                voting_power: 1,
+            },
+            FinalityProviderVote {
+                provider_pubkey: p2,
+                eots_signature: eots_signature(&secp, &k2, block_hash),
+                voting_power: 1,
+            },
+        ];
+        assert!(verify_finality_gadget(&votes, block_hash, 3));
+        assert!(!verify_finality_gadget(&votes[..1], block_hash, 3));
+    }
+
+    #[test]
+    fn duplicate_or_invalid_votes_do_not_count() {
+        let secp = Secp256k1::new();
+        let block_hash = "0000000000000000000000000000000000000000000000000000000000000002";
+        let (p1, k1) = provider(&secp, 4);
+        let (p2, _) = provider(&secp, 5);
+        let valid = FinalityProviderVote {
+            provider_pubkey: p1,
+            eots_signature: eots_signature(&secp, &k1, block_hash),
+            voting_power: 1,
+        };
+        let duplicate = vec![valid.clone(), valid.clone()];
+        assert!(!verify_finality_gadget(&duplicate, block_hash, 3));
+        let invalid = vec![
+            valid,
+            FinalityProviderVote {
+                provider_pubkey: p2,
+                eots_signature: "00".repeat(64),
+                voting_power: 1,
+            },
+        ];
+        assert!(!verify_finality_gadget(&invalid, block_hash, 3));
     }
 }
