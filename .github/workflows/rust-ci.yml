@@ -94,16 +94,9 @@ jobs:
           python3 scripts/verify_required_secrets.py
 
   dependency-alignment:
-    name: Dependency Alignment
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Check crypto dependency alignment
-        run: |
-          python3 scripts/verify_dependency_alignment.py --self-test
-          python3 scripts/verify_dependency_alignment.py
+    uses: Conxian/.github/.github/workflows/dependency-alignment.yml@7ca427d09008a9691dff75ab7c2629beaa6145c2
+    with:
+      baseline: scripts/dependency_alignment_baseline.json
 
   clippy:
     name: Clippy

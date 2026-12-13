@@ -166,8 +166,11 @@ crate forces it; the allowance names the owner and the removal condition.
 The machine-readable source of truth is
 `scripts/dependency_alignment_baseline.json` (74 duplicate packages at
 2026-12-13). It records each duplicate's default, owner, and removal condition.
-CI fails on any new duplicate package, any new version of a known duplicate, or
-any crypto version outside the table above.
+The gateway carries only this baseline; the gate itself is the shared
+`Conxian/.github` dependency-alignment action (consumed through its reusable
+workflow). Do not copy the script into another repository. CI fails on any new
+duplicate package, any new version of a known duplicate, or any crypto version
+outside the table above.
 
 Rules:
 
@@ -176,9 +179,9 @@ Rules:
 2. Adapter modules own version boundaries (`secp256k1_sdk` in
    `pkg/conxian-core`). Never pass a key, nonce, or signature type across a
    version boundary; serialize and re-parse.
-3. `scripts/verify_dependency_alignment.py` runs in Rust CI. An unlisted
-   version fails the build; update the allowlist only with an owner and a
-   removal condition.
+3. The shared `Conxian/.github` dependency-alignment action runs in Rust CI.
+   An unlisted version fails the build; update the baseline only with an owner
+   and a removal condition. Do not add a per-repo copy of the gate.
 4. Remove a boundary when its parent upgrades (musig2/nostr to 0.33; bitcoin to
    0.33 stable). Do not adopt a beta to unify versions.
 5. Track the upstream blockers in `conxian-business#2304` and apply the same
