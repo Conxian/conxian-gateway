@@ -9,7 +9,7 @@ use crate::{admin, camt, handlers, shadow_observation, x402::x402_filter};
 use axum::{
     extract::DefaultBodyLimit,
     middleware,
-    routing::{delete, get, post},
+    routing::{get, post},
     Router,
 };
 use std::time::Instant;
@@ -519,8 +519,12 @@ pub fn configure_routes(
         ))
         // Tenant credit balance. Authenticated and scoped to the caller's own
         // tenant via `TenantContext` (previously published as authenticated but
-        // mounted unauthenticated — cross-tenant read).
-        .route("/billing/balance", get(crate::billing::balance_handler))
+        // mounted unauthenticated — cross-tenant read). Mounted from the shared
+        // registry so the router and the discovery document cannot drift.
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::MANAGED_BILLING_ROUTES,
+        ))
         .layer(middleware::from_fn_with_state(
             managed_auth.clone(),
             managed_auth_middleware,
@@ -553,61 +557,29 @@ pub fn configure_routes(
     // onboarding token are configured (fail closed).
     let onboarding_routes = match onboarding_api_from_env(mor_store.clone()) {
         Some(api) => {
-            let operator_routes = Router::new()
-                .route("/onboard", post(crate::onboarding::post_onboard))
-                .route("/onboard/{tenant_id}", get(crate::onboarding::get_onboard))
-                .route(
-                    "/tenants/{tenant_id}/deploy",
-                    post(crate::onboarding::post_deploy),
-                )
-                .route(
-                    "/tenants/{tenant_id}/purge",
-                    delete(crate::onboarding::purge_tenant),
-                )
-                .with_state(api.clone());
-            let tenant_routes = Router::new()
-                .route(
-                    "/tenants/{tenant_id}/limits",
-                    get(crate::onboarding::get_limits),
-                )
-                .route(
-                    "/tenants/{tenant_id}/usage",
-                    get(crate::onboarding::get_usage),
-                )
-                .route(
-                    "/tenants/{tenant_id}",
-                    get(crate::onboarding::get_tenant).delete(crate::onboarding::delete_tenant),
-                )
-                .route(
-                    "/tenants/{tenant_id}/terminate",
-                    post(crate::onboarding::terminate_tenant),
-                )
-                .route(
-                    "/tenants/{tenant_id}/keys",
-                    post(crate::onboarding::rotate_key),
-                )
-                // Explicit path for the destructive operation: `/keys` reads as
-                // additive, and this endpoint revokes the caller's active key.
-                .route(
-                    "/tenants/{tenant_id}/keys/rotate",
-                    post(crate::onboarding::rotate_key),
-                )
-                .route(
-                    "/tenants/{tenant_id}/keys/{key_id}",
-                    delete(crate::onboarding::revoke_key),
-                )
-                .layer(middleware::from_fn_with_state(
-                    managed_auth.clone(),
-                    managed_auth_middleware,
-                ))
-                .with_state(api.clone());
+            let operator_routes = crate::route_registry::mount_all(
+                Router::new(),
+                crate::route_registry::ONBOARDING_OPERATOR_ROUTES,
+            )
+            .with_state(api.clone());
+            let tenant_routes = crate::route_registry::mount_all(
+                Router::new(),
+                crate::route_registry::ONBOARDING_TENANT_ROUTES,
+            )
+            .layer(middleware::from_fn_with_state(
+                managed_auth.clone(),
+                managed_auth_middleware,
+            ))
+            .with_state(api.clone());
             // Open, no-token self-service signup. Mounted only when explicitly
             // enabled so the lane is off by default and cannot be opened by
             // accident. The global tenant cap is enforced inside the handler.
             let self_serve_routes = if api.self_serve_enabled {
-                Router::new()
-                    .route("/signup", post(crate::onboarding::post_signup))
-                    .with_state(api)
+                crate::route_registry::mount_all(
+                    Router::new(),
+                    crate::route_registry::ONBOARDING_SELF_SERVE_ROUTES,
+                )
+                .with_state(api)
             } else {
                 Router::new()
             };

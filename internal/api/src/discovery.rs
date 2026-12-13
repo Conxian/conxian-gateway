@@ -134,155 +134,7 @@ fn openapi_document() -> Value {
         // `/api/v1/health*` and `/api/v1/chains/rpc` are generated from the
         // shared route registry (`route_registry::PUBLIC_ROUTES`); they are not
         // duplicated here.
-        "paths": {
-            "/api/v1/billing/balance": {
-                "get": {
-                    "operationId": "billingBalance",
-                    "summary": "Read the caller's credit balance",
-                    "security": [{ "bearerAuth": [] }, { "managedKey": [] }],
-                    "responses": { "200": { "description": "Current balance." } }
-                }
-            },
-            "/api/v1/onboard": {
-                "post": {
-                    "operationId": "onboardCreate",
-                    "summary": "Provision a tenant (idempotent, no-card evaluation lane)",
-                    "description": "Sequences entitlement, endpoint, key and activation behind one call. A repeat with the same idempotency key returns the existing receipt. Requires the onboarding bearer token.",
-                    "security": [ { "onboardingToken": [] } ],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OnboardRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Onboarding receipt (api_key present exactly once)." },
-                        "400": { "description": "Unknown tier or empty idempotency key." },
-                        "401": { "description": "Invalid onboarding token." },
-                        "503": { "description": "A durable step failed; the tenant is resumable." }
-                    }
-                }
-            },
-            "/api/v1/onboard/{tenant_id}": {
-                "get": {
-                    "operationId": "onboardStatus",
-                    "summary": "Current onboarding state and per-step detail",
-                    "security": [ { "onboardingToken": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Tenant record." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/signup": {
-                "post": {
-                    "operationId": "selfServeSignup",
-                    "summary": "Open self-service signup (no-card sandbox tenant)",
-                    "description": "Provisions a sandbox tenant and returns an API key with no operator involvement. Mounted only when SELF_SERVE_SIGNUP_ENABLED is set; bounded by SELF_SERVE_MAX_TENANTS (0 = uncapped). The tier is forced to sandbox; paid tiers require a verified payment. No authentication required.",
-                    "security": [],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OnboardRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Onboarding receipt (api_key present exactly once)." },
-                        "400": { "description": "Empty idempotency key or malformed tenant_id." },
-                        "409": { "description": "Self-service lane at capacity, or the requested tenant_id is taken." },
-                        "503": { "description": "A durable step failed; the tenant is resumable." }
-                    }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}": {
-                "get": {
-                    "operationId": "tenantGet",
-                    "summary": "Read the tenant's own record",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Tenant record." }, "404": { "description": "Unknown tenant." } }
-                },
-                "delete": {
-                    "operationId": "tenantDelete",
-                    "summary": "Delete the account (terminal, erases the record)",
-                    "description": "Revokes any active key and removes the tenant record entirely. Self-service, gated by the tenant's own key. A second delete is a 404.",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "204": { "description": "Deleted." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/terminate": {
-                "post": {
-                    "operationId": "tenantTerminate",
-                    "summary": "Cancel/close the account (reversible; keeps the record)",
-                    "description": "Revokes the active key and marks the tenant terminated, but keeps the record. Self-service, gated by the tenant's own key.",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "204": { "description": "Terminated." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/purge": {
-                "delete": {
-                    "operationId": "tenantPurge",
-                    "summary": "Operator erasure of a tenant record",
-                    "description": "Revokes any active key and removes the record entirely. The operator-lane counterpart to the tenant-facing delete, reachable when the tenant can no longer authenticate. Requires the onboarding token. A second purge is a 404.",
-                    "security": [ { "onboardingToken": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "204": { "description": "Deleted." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/limits": {
-                "get": {
-                    "operationId": "tenantLimits",
-                    "summary": "Published, machine-readable limits for the tenant tier",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Quota, trial window and always-free allowance as data." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/keys": {
-                "post": {
-                    "operationId": "tenantKeyRotate",
-                    "summary": "Rotate the tenant's active key (re-view/rotation, no show-once)",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "New key returned exactly once." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/keys/{key_id}": {
-                "delete": {
-                    "operationId": "tenantKeyRevoke",
-                    "summary": "Revoke the tenant's active key",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [
-                        { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } },
-                        { "name": "key_id", "in": "path", "required": true, "schema": { "type": "string" } }
-                    ],
-                    "responses": { "204": { "description": "Revoked." }, "404": { "description": "Key not active for tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/deploy": {
-                "post": {
-                    "operationId": "tenantDeploy",
-                    "summary": "Resume/re-run provisioning (Trigger-Deploy-style single call)",
-                    "security": [ { "onboardingToken": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Receipt." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/usage": {
-                "get": {
-                    "operationId": "tenantUsage",
-                    "summary": "Quota for the current period",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Usage/quota." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/usage": {
-                "get": {
-                    "operationId": "tenantUsage",
-                    "summary": "Quota for the current period",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Usage/quota." } }
-                }
-            }
-        },
+        "paths": {},
         // Config-gated groups are declared here rather than in `paths`. An
         // operation in `paths` is one this deployment serves; an operation here
         // is one it can serve once the named gate is satisfied. Publishing the
@@ -452,35 +304,15 @@ pub async fn get_api_catalog() -> impl IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// Hand-written operations in the public `paths` that are not yet generated
-    /// from `route_registry`. This is the #1196 migration debt: it must shrink
-    /// to empty as routes move into the registry. The drift test fails if
-    /// `paths` and (registry ∪ this list) disagree in either direction, so a
-    /// route added to or removed from the document without updating its source
-    /// is caught in CI.
-    const HAND_WRITTEN_PUBLIC_PATHS: &[(&str, &str)] = &[
-        ("get", "/api/v1/billing/balance"),
-        ("post", "/api/v1/onboard"),
-        ("get", "/api/v1/onboard/{tenant_id}"),
-        ("post", "/api/v1/signup"),
-        ("get", "/api/v1/tenants/{tenant_id}"),
-        ("delete", "/api/v1/tenants/{tenant_id}"),
-        ("post", "/api/v1/tenants/{tenant_id}/terminate"),
-        ("delete", "/api/v1/tenants/{tenant_id}/purge"),
-        ("get", "/api/v1/tenants/{tenant_id}/limits"),
-        ("post", "/api/v1/tenants/{tenant_id}/keys"),
-        ("delete", "/api/v1/tenants/{tenant_id}/keys/{key_id}"),
-        ("post", "/api/v1/tenants/{tenant_id}/deploy"),
-        ("get", "/api/v1/tenants/{tenant_id}/usage"),
-    ];
 
-    /// The document must publish exactly the registry's live operations plus
-    /// the declared hand-written set — nothing missing, nothing extra. This is
-    /// the "CI check asserts the spec operation count equals the router
-    /// operation count" half of #1196 that the business conformance script
-    /// (which only catches published-but-404) cannot do.
+    /// The document must publish exactly the registry's live operations —
+    /// nothing missing, nothing extra. This is the "CI check asserts the spec
+    /// operation count equals the router operation count" half of #1196 that
+    /// the business conformance script (which only catches published-but-404)
+    /// cannot do. The document is 100% registry-generated, so there is no
+    /// hand-written set to union in.
     #[test]
-    fn openapi_paths_equal_registry_plus_handwritten() {
+    fn openapi_paths_equal_registry_surface() {
         use std::collections::BTreeSet;
         let doc = openapi_document();
 
@@ -491,53 +323,21 @@ mod tests {
             }
         }
 
-        let mut expected: BTreeSet<(String, String)> = BTreeSet::new();
-        for spec in crate::route_registry::PUBLIC_ROUTES
-            .iter()
-            .chain(crate::route_registry::PUBLIC_BILLING_ROUTES.iter())
-            .chain(crate::route_registry::PRIVATE_DOC_ROUTES.iter())
-            .chain(crate::route_registry::PUBLIC_FEE_ROUTES.iter())
-            .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
-            .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
-            .chain(crate::route_registry::ROOT_ROUTES.iter())
-        {
-            if spec.is_published() {
-                expected.insert((spec.method.as_str().to_string(), spec.openapi_path()));
-            }
-        }
-        for (method, path) in HAND_WRITTEN_PUBLIC_PATHS {
-            expected.insert((method.to_string(), path.to_string()));
-        }
-
-        // A route must have exactly one source: registry or hand-written.
-        for spec in crate::route_registry::PUBLIC_ROUTES
-            .iter()
-            .chain(crate::route_registry::PUBLIC_BILLING_ROUTES.iter())
-            .chain(crate::route_registry::PRIVATE_DOC_ROUTES.iter())
-            .chain(crate::route_registry::PUBLIC_FEE_ROUTES.iter())
-            .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
-            .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
-            .chain(crate::route_registry::ROOT_ROUTES.iter())
-        {
-            if !spec.is_published() {
-                continue;
-            }
-            let duplicated = HAND_WRITTEN_PUBLIC_PATHS.iter().any(|(method, path)| {
-                *method == spec.method.as_str() && *path == spec.openapi_path().as_str()
-            });
-            assert!(
-                !duplicated,
-                "{} {} is both registry-generated and hand-written",
-                spec.method.as_str(),
-                spec.path
-            );
-        }
+        let live = crate::route_registry::registry_live_operations();
+        let expected: BTreeSet<(String, String)> = live.iter().cloned().collect();
+        // A route must be declared once: no duplicate (method, path) in the
+        // registry's published surface.
+        assert_eq!(
+            expected.len(),
+            live.len(),
+            "registry_live_operations contains duplicate (method, path) entries"
+        );
 
         let missing: Vec<_> = expected.difference(&actual).collect();
         let extra: Vec<_> = actual.difference(&expected).collect();
         assert!(
             missing.is_empty() && extra.is_empty(),
-            "OpenAPI paths drifted from the declared surface.\nmissing (declared, not published): {missing:?}\nextra (published, not declared): {extra:?}"
+            "OpenAPI paths drifted from the registry surface.\nmissing (declared, not published): {missing:?}\nextra (published, not declared): {extra:?}"
         );
     }
 
@@ -601,7 +401,9 @@ mod tests {
         let registered = doc["x-conxian-registered"]["operations"]
             .as_array()
             .expect("registered operations");
-        assert_eq!(registered.len(), 5);
+        // 3 paystack (hand-declared) + ALEX/Bitflow swap + the tenant key
+        // rotation alias, all registered but not published.
+        assert_eq!(registered.len(), 6);
         // Every referenced schema resolves.
         let schemas = doc["components"]["schemas"].as_object().unwrap();
         assert!(schemas.contains_key("Health"));

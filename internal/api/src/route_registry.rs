@@ -6,7 +6,7 @@
 //! a published promise.
 
 use crate::AppState;
-use axum::routing::{get, post, MethodRouter};
+use axum::routing::{delete, get, post, MethodRouter};
 use axum::Router;
 use serde_json::{json, Value};
 
@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 pub enum HttpMethod {
     Get,
     Post,
+    Delete,
 }
 
 impl HttpMethod {
@@ -23,6 +24,7 @@ impl HttpMethod {
         match self {
             Self::Get => "get",
             Self::Post => "post",
+            Self::Delete => "delete",
         }
     }
 }
@@ -33,6 +35,7 @@ pub enum AuthPlane {
     Public,
     ManagedKey,
     Bearer,
+    OnboardingToken,
 }
 
 /// Whether the operation is a live promise, or mounted but not advertised.
@@ -46,7 +49,12 @@ pub enum Availability {
 }
 
 /// One route, shared by the router and the discovery document.
-pub struct RouteSpec {
+///
+/// `S` is the router state the handler is built for. It defaults to
+/// [`AppState`] so existing specs (and the `route!` macros) keep their plain
+/// `RouteSpec` spelling; groups mounted against another state use
+/// `RouteSpec<ThatState>`.
+pub struct RouteSpec<S = AppState> {
     pub method: HttpMethod,
     pub path: &'static str,
     /// Overrides the path rendered into the OpenAPI document when the route is
@@ -60,14 +68,14 @@ pub struct RouteSpec {
     pub availability: Availability,
     /// Builds the method router without state. The caller applies the group's
     /// auth layer and `with_state`, exactly as it did for hand-written routes.
-    pub build: fn() -> MethodRouter<AppState>,
+    pub build: fn() -> MethodRouter<S>,
     /// Optional hand-authored OpenAPI operation object (the value placed under
     /// the method key). When present it preserves a route's rich schema; when
     /// absent [`RouteSpec::openapi_operation`] emits a minimal generic one.
     pub openapi: Option<fn() -> Value>,
 }
 
-impl RouteSpec {
+impl<S> RouteSpec<S> {
     /// Full public path used by the OpenAPI document.
     pub fn openapi_path(&self) -> String {
         self.doc_path
@@ -90,6 +98,7 @@ impl RouteSpec {
             AuthPlane::Public => json!([]),
             AuthPlane::ManagedKey => json!([{ "managedKey": [] }]),
             AuthPlane::Bearer => json!([{ "bearerAuth": [] }]),
+            AuthPlane::OnboardingToken => json!([{ "onboardingToken": [] }]),
         };
         let mut operation = json!({
             "operationId": self.operation_id,
@@ -193,6 +202,74 @@ macro_rules! post_route_doc {
             build: {
                 fn build() -> MethodRouter<AppState> {
                     post($handler)
+                }
+                build
+            },
+            openapi: Some($openapi),
+        };
+    };
+}
+
+/// Like [`get_route_doc!`] but for a group mounted against a state other than
+/// [`AppState`]; the leading `$state:ty` selects the `RouteSpec<S>` type.
+macro_rules! get_for_doc {
+    ($name:ident, $state:ty, $path:literal, $handler:path, $op:literal, $summary:literal, $auth:expr, $availability:expr, $openapi:path $(,)?) => {
+        pub const $name: RouteSpec<$state> = RouteSpec {
+            method: HttpMethod::Get,
+            path: $path,
+            doc_path: None,
+            operation_id: $op,
+            summary: $summary,
+            auth: $auth,
+            availability: $availability,
+            build: {
+                fn build() -> MethodRouter<$state> {
+                    get($handler)
+                }
+                build
+            },
+            openapi: Some($openapi),
+        };
+    };
+}
+
+/// Like [`post_route_doc!`] but for a group mounted against a state other than
+/// [`AppState`]; the leading `$state:ty` selects the `RouteSpec<S>` type.
+macro_rules! post_for_doc {
+    ($name:ident, $state:ty, $path:literal, $handler:path, $op:literal, $summary:literal, $auth:expr, $availability:expr, $openapi:path $(,)?) => {
+        pub const $name: RouteSpec<$state> = RouteSpec {
+            method: HttpMethod::Post,
+            path: $path,
+            doc_path: None,
+            operation_id: $op,
+            summary: $summary,
+            auth: $auth,
+            availability: $availability,
+            build: {
+                fn build() -> MethodRouter<$state> {
+                    post($handler)
+                }
+                build
+            },
+            openapi: Some($openapi),
+        };
+    };
+}
+
+/// Like [`get_for_doc!`] but for `DELETE` operations.
+macro_rules! delete_for_doc {
+    ($name:ident, $state:ty, $path:literal, $handler:path, $op:literal, $summary:literal, $auth:expr, $availability:expr, $openapi:path $(,)?) => {
+        pub const $name: RouteSpec<$state> = RouteSpec {
+            method: HttpMethod::Delete,
+            path: $path,
+            doc_path: None,
+            operation_id: $op,
+            summary: $summary,
+            auth: $auth,
+            availability: $availability,
+            build: {
+                fn build() -> MethodRouter<$state> {
+                    delete($handler)
                 }
                 build
             },
@@ -758,6 +835,358 @@ pub const AGENT_SURFACE_ROUTES: &[RouteSpec] = &[
     BITFLOW_SWAP,
 ];
 
+// --- Self-serve onboarding surface ----------------------------------------
+//
+// The onboarding/tenants handlers live on `crate::onboarding::OnboardingApi`,
+// not `AppState`, so their specs are `RouteSpec<OnboardingApi>` and their
+// operations are rendered from the registry exactly like the AppState groups.
+// The `x-conxian-registered` alias (`/keys/rotate`) is mounted but not
+// published: it duplicates the destructive `/keys` operation.
+
+fn onboard_create_openapi() -> Value {
+    json!({
+        "operationId": "onboardCreate",
+        "summary": "Provision a tenant (idempotent, no-card evaluation lane)",
+        "description": "Sequences entitlement, endpoint, key and activation behind one call. A repeat with the same idempotency key returns the existing receipt. Requires the onboarding bearer token.",
+        "security": [ { "onboardingToken": [] } ],
+        "requestBody": {
+            "required": true,
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OnboardRequest" } } }
+        },
+        "responses": {
+            "200": { "description": "Onboarding receipt (api_key present exactly once)." },
+            "400": { "description": "Unknown tier or empty idempotency key." },
+            "401": { "description": "Invalid onboarding token." },
+            "503": { "description": "A durable step failed; the tenant is resumable." }
+        }
+    })
+}
+
+fn onboard_status_openapi() -> Value {
+    json!({
+        "operationId": "onboardStatus",
+        "summary": "Current onboarding state and per-step detail",
+        "security": [ { "onboardingToken": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "200": { "description": "Tenant record." }, "404": { "description": "Unknown tenant." } }
+    })
+}
+
+fn tenant_deploy_openapi() -> Value {
+    json!({
+        "operationId": "tenantDeploy",
+        "summary": "Resume/re-run provisioning (Trigger-Deploy-style single call)",
+        "security": [ { "onboardingToken": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "200": { "description": "Receipt." } }
+    })
+}
+
+fn tenant_purge_openapi() -> Value {
+    json!({
+        "operationId": "tenantPurge",
+        "summary": "Operator erasure of a tenant record",
+        "description": "Revokes any active key and removes the record entirely. The operator-lane counterpart to the tenant-facing delete, reachable when the tenant can no longer authenticate. Requires the onboarding token. A second purge is a 404.",
+        "security": [ { "onboardingToken": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "204": { "description": "Deleted." }, "404": { "description": "Unknown tenant." } }
+    })
+}
+
+fn tenant_limits_openapi() -> Value {
+    json!({
+        "operationId": "tenantLimits",
+        "summary": "Published, machine-readable limits for the tenant tier",
+        "security": [ { "managedKey": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "200": { "description": "Quota, trial window and always-free allowance as data." }, "404": { "description": "Unknown tenant." } }
+    })
+}
+
+fn tenant_usage_openapi() -> Value {
+    json!({
+        "operationId": "tenantUsage",
+        "summary": "Quota for the current period",
+        "security": [ { "managedKey": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "200": { "description": "Usage/quota." } }
+    })
+}
+
+fn tenant_get_openapi() -> Value {
+    json!({
+        "operationId": "tenantGet",
+        "summary": "Read the tenant's own record",
+        "security": [ { "managedKey": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "200": { "description": "Tenant record." }, "404": { "description": "Unknown tenant." } }
+    })
+}
+
+fn tenant_delete_openapi() -> Value {
+    json!({
+        "operationId": "tenantDelete",
+        "summary": "Delete the account (terminal, erases the record)",
+        "description": "Revokes any active key and removes the tenant record entirely. Self-service, gated by the tenant's own key. A second delete is a 404.",
+        "security": [ { "managedKey": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "204": { "description": "Deleted." }, "404": { "description": "Unknown tenant." } }
+    })
+}
+
+fn tenant_terminate_openapi() -> Value {
+    json!({
+        "operationId": "tenantTerminate",
+        "summary": "Cancel/close the account (reversible; keeps the record)",
+        "description": "Revokes the active key and marks the tenant terminated, but keeps the record. Self-service, gated by the tenant's own key.",
+        "security": [ { "managedKey": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "204": { "description": "Terminated." }, "404": { "description": "Unknown tenant." } }
+    })
+}
+
+fn tenant_key_rotate_openapi() -> Value {
+    json!({
+        "operationId": "tenantKeyRotate",
+        "summary": "Rotate the tenant's active key (re-view/rotation, no show-once)",
+        "security": [ { "managedKey": [] } ],
+        "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+        "responses": { "200": { "description": "New key returned exactly once." } }
+    })
+}
+
+fn tenant_key_revoke_openapi() -> Value {
+    json!({
+        "operationId": "tenantKeyRevoke",
+        "summary": "Revoke the tenant's active key",
+        "security": [ { "managedKey": [] } ],
+        "parameters": [
+            { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } },
+            { "name": "key_id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": { "204": { "description": "Revoked." }, "404": { "description": "Key not active for tenant." } }
+    })
+}
+
+fn self_serve_signup_openapi() -> Value {
+    json!({
+        "operationId": "selfServeSignup",
+        "summary": "Open self-service signup (no-card sandbox tenant)",
+        "description": "Provisions a sandbox tenant and returns an API key with no operator involvement. Mounted only when SELF_SERVE_SIGNUP_ENABLED is set; bounded by SELF_SERVE_MAX_TENANTS (0 = uncapped). The tier is forced to sandbox; paid tiers require a verified payment. No authentication required.",
+        "security": [],
+        "requestBody": {
+            "required": true,
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OnboardRequest" } } }
+        },
+        "responses": {
+            "200": { "description": "Onboarding receipt (api_key present exactly once)." },
+            "400": { "description": "Empty idempotency key or malformed tenant_id." },
+            "409": { "description": "Self-service lane at capacity, or the requested tenant_id is taken." },
+            "503": { "description": "A durable step failed; the tenant is resumable." }
+        }
+    })
+}
+
+type OnboardingSpec = RouteSpec<crate::onboarding::OnboardingApi>;
+
+post_for_doc!(
+    ONBOARD_CREATE,
+    crate::onboarding::OnboardingApi,
+    "/onboard",
+    crate::onboarding::post_onboard,
+    "onboardCreate",
+    "Provision a tenant (idempotent, no-card evaluation lane)",
+    AuthPlane::OnboardingToken,
+    Availability::Live,
+    onboard_create_openapi,
+);
+
+get_for_doc!(
+    ONBOARD_STATUS,
+    crate::onboarding::OnboardingApi,
+    "/onboard/{tenant_id}",
+    crate::onboarding::get_onboard,
+    "onboardStatus",
+    "Current onboarding state and per-step detail",
+    AuthPlane::OnboardingToken,
+    Availability::Live,
+    onboard_status_openapi,
+);
+
+post_for_doc!(
+    TENANT_DEPLOY,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/deploy",
+    crate::onboarding::post_deploy,
+    "tenantDeploy",
+    "Resume/re-run provisioning (Trigger-Deploy-style single call)",
+    AuthPlane::OnboardingToken,
+    Availability::Live,
+    tenant_deploy_openapi,
+);
+
+delete_for_doc!(
+    TENANT_PURGE,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/purge",
+    crate::onboarding::purge_tenant,
+    "tenantPurge",
+    "Operator erasure of a tenant record",
+    AuthPlane::OnboardingToken,
+    Availability::Live,
+    tenant_purge_openapi,
+);
+
+get_for_doc!(
+    TENANT_LIMITS,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/limits",
+    crate::onboarding::get_limits,
+    "tenantLimits",
+    "Published, machine-readable limits for the tenant tier",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    tenant_limits_openapi,
+);
+
+get_for_doc!(
+    TENANT_USAGE,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/usage",
+    crate::onboarding::get_usage,
+    "tenantUsage",
+    "Quota for the current period",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    tenant_usage_openapi,
+);
+
+get_for_doc!(
+    TENANT_GET,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}",
+    crate::onboarding::get_tenant,
+    "tenantGet",
+    "Read the tenant's own record",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    tenant_get_openapi,
+);
+
+delete_for_doc!(
+    TENANT_DELETE,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}",
+    crate::onboarding::delete_tenant,
+    "tenantDelete",
+    "Delete the account (terminal, erases the record)",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    tenant_delete_openapi,
+);
+
+post_for_doc!(
+    TENANT_TERMINATE,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/terminate",
+    crate::onboarding::terminate_tenant,
+    "tenantTerminate",
+    "Cancel/close the account (reversible; keeps the record)",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    tenant_terminate_openapi,
+);
+
+post_for_doc!(
+    TENANT_KEYS_ROTATE,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/keys",
+    crate::onboarding::rotate_key,
+    "tenantKeyRotate",
+    "Rotate the tenant's active key (re-view/rotation, no show-once)",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    tenant_key_rotate_openapi,
+);
+
+delete_for_doc!(
+    TENANT_KEY_REVOKE,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/keys/{key_id}",
+    crate::onboarding::revoke_key,
+    "tenantKeyRevoke",
+    "Revoke the tenant's active key",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    tenant_key_revoke_openapi,
+);
+
+post_for_doc!(
+    TENANT_KEYS_ROTATE_ALIAS,
+    crate::onboarding::OnboardingApi,
+    "/tenants/{tenant_id}/keys/rotate",
+    crate::onboarding::rotate_key,
+    "tenantKeyRotate",
+    "Rotate the tenant's active key (re-view/rotation, no show-once)",
+    AuthPlane::ManagedKey,
+    Availability::Registered("alias of /tenants/{tenant_id}/keys"),
+    tenant_key_rotate_openapi,
+);
+
+post_for_doc!(
+    SIGNUP,
+    crate::onboarding::OnboardingApi,
+    "/signup",
+    crate::onboarding::post_signup,
+    "selfServeSignup",
+    "Open self-service signup (no-card sandbox tenant)",
+    AuthPlane::Public,
+    Availability::Live,
+    self_serve_signup_openapi,
+);
+
+/// Operator-lane provisioning, gated by the no-card onboarding token.
+pub const ONBOARDING_OPERATOR_ROUTES: &[OnboardingSpec] =
+    &[ONBOARD_CREATE, ONBOARD_STATUS, TENANT_DEPLOY, TENANT_PURGE];
+
+/// Tenant self-service, gated by the managed tenant key.
+pub const ONBOARDING_TENANT_ROUTES: &[OnboardingSpec] = &[
+    TENANT_LIMITS,
+    TENANT_USAGE,
+    TENANT_GET,
+    TENANT_DELETE,
+    TENANT_TERMINATE,
+    TENANT_KEYS_ROTATE,
+    TENANT_KEY_REVOKE,
+    TENANT_KEYS_ROTATE_ALIAS,
+];
+
+/// Open, no-token self-service signup (mounted only when enabled).
+pub const ONBOARDING_SELF_SERVE_ROUTES: &[OnboardingSpec] = &[SIGNUP];
+
+fn billing_balance_openapi() -> Value {
+    json!({
+        "operationId": "billingBalance",
+        "summary": "Read the caller's credit balance",
+        "security": [{ "bearerAuth": [] }, { "managedKey": [] }],
+        "responses": { "200": { "description": "Current balance." } }
+    })
+}
+
+get_route_doc!(
+    BILLING_BALANCE,
+    "/billing/balance",
+    crate::billing::balance_handler,
+    "billingBalance",
+    "Read the caller's credit balance",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    billing_balance_openapi,
+);
+
+/// Tenant credit balance, mounted on the managed router.
+pub const MANAGED_BILLING_ROUTES: &[RouteSpec] = &[BILLING_BALANCE];
+
 // --- Root-mounted surface --------------------------------------------------
 //
 // Version and the `.well-known/*` discovery documents are mounted on the root
@@ -839,26 +1268,22 @@ get_root_route_doc!(
 /// Root-mounted routes (version + `.well-known/*` discovery documents).
 pub const ROOT_ROUTES: &[RouteSpec] = &[VERSION, API_CATALOG, X402_DISCOVERY, L402_DISCOVERY];
 
-/// Mount every spec on a router. The caller keeps the group's auth layer.
-pub fn mount_all(mut router: Router<AppState>, specs: &[RouteSpec]) -> Router<AppState> {
+/// Mount every spec on a router. The caller keeps the group's auth layer and
+/// applies `with_state`, exactly as it did for hand-written routes.
+pub fn mount_all<S>(mut router: Router<S>, specs: &[RouteSpec<S>]) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
     for spec in specs {
         router = router.route(spec.path, (spec.build)());
     }
     router
 }
 
-/// Add the registry to the OpenAPI document: live operations into `paths`,
+/// Add one group to the OpenAPI document: live operations into `paths`,
 /// registered ones into `x-conxian-registered` with their real status.
-pub fn extend_openapi(doc: &mut Value) {
-    for spec in AGENT_SURFACE_ROUTES
-        .iter()
-        .chain(PUBLIC_ROUTES.iter())
-        .chain(PUBLIC_BILLING_ROUTES.iter())
-        .chain(PRIVATE_DOC_ROUTES.iter())
-        .chain(PUBLIC_FEE_ROUTES.iter())
-        .chain(AGENT_CORE_ROUTES.iter())
-        .chain(ROOT_ROUTES.iter())
-    {
+pub fn extend_openapi_group<S>(doc: &mut Value, specs: &[RouteSpec<S>]) {
+    for spec in specs {
         match spec.availability {
             Availability::Live => {
                 doc["paths"][spec.openapi_path()][spec.method.as_str()] = spec.openapi_operation();
@@ -877,6 +1302,46 @@ pub fn extend_openapi(doc: &mut Value) {
             }
         }
     }
+}
+
+/// Add the whole registry to the OpenAPI document.
+pub fn extend_openapi(doc: &mut Value) {
+    extend_openapi_group(doc, AGENT_SURFACE_ROUTES);
+    extend_openapi_group(doc, PUBLIC_ROUTES);
+    extend_openapi_group(doc, PUBLIC_BILLING_ROUTES);
+    extend_openapi_group(doc, PRIVATE_DOC_ROUTES);
+    extend_openapi_group(doc, PUBLIC_FEE_ROUTES);
+    extend_openapi_group(doc, AGENT_CORE_ROUTES);
+    extend_openapi_group(doc, ROOT_ROUTES);
+    extend_openapi_group(doc, ONBOARDING_OPERATOR_ROUTES);
+    extend_openapi_group(doc, ONBOARDING_TENANT_ROUTES);
+    extend_openapi_group(doc, ONBOARDING_SELF_SERVE_ROUTES);
+    extend_openapi_group(doc, MANAGED_BILLING_ROUTES);
+}
+
+fn push_live<S>(out: &mut Vec<(String, String)>, specs: &[RouteSpec<S>]) {
+    for spec in specs {
+        if spec.is_published() {
+            out.push((spec.method.as_str().to_string(), spec.openapi_path()));
+        }
+    }
+}
+
+/// Every live `(method, path)` the registry publishes, across all groups.
+pub fn registry_live_operations() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    push_live(&mut out, AGENT_SURFACE_ROUTES);
+    push_live(&mut out, PUBLIC_ROUTES);
+    push_live(&mut out, PUBLIC_BILLING_ROUTES);
+    push_live(&mut out, PRIVATE_DOC_ROUTES);
+    push_live(&mut out, PUBLIC_FEE_ROUTES);
+    push_live(&mut out, AGENT_CORE_ROUTES);
+    push_live(&mut out, ROOT_ROUTES);
+    push_live(&mut out, ONBOARDING_OPERATOR_ROUTES);
+    push_live(&mut out, ONBOARDING_TENANT_ROUTES);
+    push_live(&mut out, ONBOARDING_SELF_SERVE_ROUTES);
+    push_live(&mut out, MANAGED_BILLING_ROUTES);
+    out
 }
 
 #[cfg(test)]
