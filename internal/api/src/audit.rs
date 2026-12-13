@@ -120,6 +120,70 @@ impl AuditSink for FileAuditSink {
     }
 }
 
+/// Durable, append-only JSON-lines file sink that rotates to `<path>.1` once
+/// the current file would exceed `max_bytes`, so disk use stays bounded while
+/// ordering within the current file is preserved.
+pub struct RotatingFileAuditSink {
+    path: std::path::PathBuf,
+    max_bytes: u64,
+    inner: Mutex<RotatingState>,
+}
+
+struct RotatingState {
+    file: std::fs::File,
+    bytes: u64,
+}
+
+impl RotatingFileAuditSink {
+    pub fn open(path: impl AsRef<Path>, max_bytes: u64) -> std::io::Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Ok(Self {
+            path,
+            max_bytes: max_bytes.max(1),
+            inner: Mutex::new(RotatingState { file, bytes }),
+        })
+    }
+}
+
+impl AuditSink for RotatingFileAuditSink {
+    fn record(&self, event: AuditEvent) {
+        let line = serde_json::json!({
+            "kind": event.kind,
+            "subject": event.subject,
+            "detail": event.detail,
+        })
+        .to_string();
+        let mut state = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let needed = line.len() as u64 + 1;
+        if state.bytes > 0 && state.bytes + needed > self.max_bytes {
+            let mut rotated = self.path.clone().into_os_string();
+            rotated.push(".1");
+            if std::fs::rename(&self.path, &rotated).is_ok() {
+                if let Ok(file) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&self.path)
+                {
+                    state.file = file;
+                    state.bytes = 0;
+                }
+            }
+        }
+        if writeln!(state.file, "{line}").is_ok() {
+            state.bytes += needed;
+        }
+        let _ = state.file.flush();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +222,38 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("\"kind\":\"auth_denied\""));
         assert!(lines[1].contains("\"kind\":\"rate_limited\""));
+    }
+
+    #[test]
+    fn rotating_sink_bounds_file_and_keeps_previous() {
+        let mut dir = std::env::temp_dir();
+        dir.push(format!(
+            "conxian-audit-rot-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let path = dir.join("audit.jsonl");
+        let sink = RotatingFileAuditSink::open(&path, 140).expect("open");
+        for i in 0..20 {
+            sink.record(AuditEvent::new(
+                "rate_limited",
+                format!("t{i}"),
+                "over budget",
+            ));
+        }
+        let current = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let rotated = dir.join("audit.jsonl.1");
+        assert!(rotated.exists(), "expected a rotated file");
+        assert!(
+            current <= 200,
+            "current file should be bounded, got {current}"
+        );
+        let body = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(!body.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
