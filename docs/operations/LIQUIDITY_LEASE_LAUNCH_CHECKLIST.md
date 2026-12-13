@@ -20,11 +20,14 @@ advice; the counsel opinion is the gate.
 ## 3. Technical invariants
 
 - [ ] `internal/api/src/liquidity_lease.rs` accepts only `fixed_fee_service`.
-- [ ] Principal-plus-return, revenue share, pooled commitment, transferable receipt, principal guarantee, and retail fee leases are rejected.
+- [ ] Rejected by construction: principal-plus-return, revenue share, pooled commitment, transferable receipt, principal guarantee, and retail fee leases.
 - [ ] The gateway holds no keys, opens no channels, and moves no sats.
 - [ ] `LIQUIDITY_LEASE_ENABLED` is off by default; `LIQUIDITY_LEASE_POLICY_JSON` is reviewed.
 - [ ] `GET /api/v1/liquidity/lease/policy` and `POST /api/v1/liquidity/lease/quote` are scoped `read:settlement` and covered by the auth test.
 - [ ] Demand sizing (`required_inbound_sats`) is used to size the lease against checkout volume (`conxian-gateway#407`).
+- [ ] `LIQUIDITY_LEASE_MARKET_URL` / `LIQUIDITY_LEASE_MARKET_TOKEN` are quote-only; the adapter sends no keys, opens no channels, and persists nothing.
+- [ ] Market 5xx, 429, and timeout fail closed (`502`/`503`/`504`); WireMock tests cover success, 500, 429, and timeout.
+- [ ] A market quote above the buyer's max fee or with a mismatched capacity/term is rejected (`502`).
 
 ## 4. Evidence
 
@@ -34,10 +37,10 @@ advice; the counsel opinion is the gate.
 - [ ] No LP funds are held by Conxian at any point.
 - [ ] Language audit passes: no "invest", "yield", "return", "earn", "deposit", "APY", "pool", "bond", or "fund" in LP-facing copy.
 
-## 5. Non-goals
+## 5. Non-goals (prohibited)
 
-- Community bond or pooled commitment.
-- Fee-share or transferable receipt.
-- Principal guarantee or fixed return.
+- Prohibited: community bond or pooled commitment.
+- Prohibited: fee-share or transferable receipt.
+- Prohibited: principal guarantee or fixed return.
 - Retail fee-bearing leases before a licensed partner exists.
 - DLC escrow for fundraising (`conxian-gateway#1299` remains blocked).
