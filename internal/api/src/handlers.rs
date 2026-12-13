@@ -1941,12 +1941,13 @@ pub async fn aggregate_musig2_signatures(
         }
     }
 
-    let signature = conxian_core::musig2::aggregate_musig2_signatures(
-        &req.aggregated_key,
-        &req.partial_signatures,
-        &message_hash,
-    )
-    .map_err(|e| bad_request(e.to_string()))?;
+    let signature = conxian_core::sdk_signing_adapter::SdkMuSig2Signer::new()
+        .aggregate(
+            &req.aggregated_key.participant_pubkeys,
+            &req.partial_signatures,
+            message_hash,
+        )
+        .map_err(|e| bad_request(e.to_string()))?;
 
     let signature_bytes = hex::decode(&signature)
         .map_err(|e| bad_request(format!("aggregated signature is not hex: {e}")))?;
