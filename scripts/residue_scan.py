@@ -24,7 +24,9 @@ import sys
 from dataclasses import dataclass, field
 
 # Paths excluded from residue scanning: tests, docs, examples, fixtures and
-# generated/lock content are not production surface.
+# generated/lock content are not production surface. `/vendor/` holds verbatim
+# third-party snapshots (see the `[patch.crates-io]` entries); their `todo!()`
+# arms and doc examples are upstream code, not authored residue.
 EXCLUDED_PATH_SUBSTRINGS = (
     "/tests/",
     "/test/",
@@ -35,6 +37,7 @@ EXCLUDED_PATH_SUBSTRINGS = (
     "/mocks/",
     "/docs/",
     "/snapshots/",
+    "/vendor/",
     "/.github/",
     "/node_modules/",
     "/target/",
