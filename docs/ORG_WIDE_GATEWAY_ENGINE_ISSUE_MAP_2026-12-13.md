@@ -312,10 +312,10 @@ public-surface closure work. Issues #976, #1196, #1394, #1395, #1396, #1397, #13
 |---|---|---|---|---|
 | #1196 | P0 | done | OpenAPI 100% registry-generated; `HAND_WRITTEN_PUBLIC_PATHS` deleted; drift test (307f9a2) | none for the public surface |
 | #1398 | P0 | verification | balance authenticated + tenant-scoped (3e6dee2) | independent verification |
-| #976 | P0 | partial | `/.well-known/l402` discovery + truthfulness test (295ed6d) | macaroon/preimage conformance scope |
+| #976 | P0 | partial | `/.well-known/l402` discovery + standard `WWW-Authenticate: L402` header locked by test (295ed6d, f674081) | full `x402`→`L402` rename with a back-compat plan |
 | #1395 | P1 | verification | bitflow/liquidity scopes + assertions (c6d51ce) | activation = owner decision |
 | #1394 | P1 | verification | provenance guard + ff helper (7e69e3e/431d5dc) | backmerge PR #1402, then staged→dev |
-| #1396 | P2 | partial | `RateLimitBackend` trait + fail-closed `from_env` + audit sinks (abd6de3) | Redis counter adapter, shared sink, wiring denials |
+| #1396 | P2 | partial | trait + fail-closed `from_env` + audit sinks + denials wired to the sink, `AUDIT_LOG_PATH` (abd6de3, f674081) | Redis counter adapter, shared sink |
 | #1397 | — | tracking | umbrella index updated | follows children |
 
 Delivery: PR **#1403** (feature → dev) and backmerge PR **#1402** (main → staged).
