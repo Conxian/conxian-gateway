@@ -272,3 +272,24 @@ groups use distinct state types (`onboarding` API state, `webhook_state`) that
 the `AppState`-typed `RouteSpec` cannot mount uniformly. Migrating them — or
 extending the registry to per-group state — is the next step to drive that list
 to empty.
+
+## Subagent phases (2026-12-13, later still)
+
+Executed as phased, verified subagent tasks (orchestrator ran the gates and committed):
+
+- **#1196 registry migration** — now 24 routes are mounted AND documented from
+  `route_registry` (health*4, billing quote/subscribe/verify, agent-core 5,
+  capabilities, chains/list, fee-report get+post, version, 3 × `.well-known`).
+  `HAND_WRITTEN_PUBLIC_PATHS` fell 28 → 13. Added `doc_path` override for root
+  routes. Remaining debt: `billing/balance` + the 12 onboarding/tenants routes,
+  which need a state-generic `RouteSpecFor<S>` (onboarding uses `OnboardingApi`
+  state) — the one architectural piece left for full router generation.
+- **#1395** — the coverage test claimed "every bearer route" but omitted the
+  always-on Bitflow routes and the env-gated liquidity snapshot. Added
+  `POST /bitflow/prepare → read:settlement`, `POST /bitflow/swap →
+  write:settlement`, `GET /liquidity/snapshot → read:settlement` and asserted
+  them. Fail-closed dual/jwt preflight tests already existed and are solid.
+- **#1398 (new, P0 security)** — `GET /api/v1/billing/balance` was mounted on the
+  unauthenticated public router and read a caller-supplied `tenant_id`
+  (cross-tenant read) while the doc declared auth. Moved to `managed_routes`,
+  scoped to `TenantContext`, regression test added.
