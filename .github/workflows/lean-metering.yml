@@ -1,0 +1,53 @@
+name: Lean metering proofs
+
+# The metering rate card is the one place in this repository where an offline
+# proof is worth its cost: a pure integer function that decides what a tenant is
+# billed. These proofs say nothing about collection — see verification/lean/README.md.
+
+on:
+  pull_request:
+    paths:
+      - 'verification/lean/**'
+      - '.github/workflows/lean-metering.yml'
+  push:
+    branches: [dev, staged, main]
+    paths:
+      - 'verification/lean/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean-metering-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Lean metering proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install elan
+        run: |
+          curl -sSfL -o "${RUNNER_TEMP}/elan.tar.gz" \
+            https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          tar -xzf "${RUNNER_TEMP}/elan.tar.gz" -C "${RUNNER_TEMP}"
+          "${RUNNER_TEMP}/elan-init" -y --default-toolchain none
+          echo "${HOME}/.elan/bin" >> "${GITHUB_PATH}"
+
+      - name: Build the model at the pinned toolchain
+        working-directory: verification/lean
+        run: lake build
+
+      - name: Assert no theorem is admitted
+        working-directory: verification/lean
+        run: |
+          if grep -nE '\bsorry\b|\badmit\b' Metering.lean; then
+            echo "::error::a theorem is admitted rather than proved"
+            exit 1
+          fi
