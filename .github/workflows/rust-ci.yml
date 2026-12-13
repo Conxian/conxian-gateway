@@ -94,7 +94,7 @@ jobs:
           python3 scripts/verify_required_secrets.py
 
   dependency-alignment:
-    uses: Conxian/.github/.github/workflows/dependency-alignment.yml@7ca427d09008a9691dff75ab7c2629beaa6145c2
+    uses: Conxian/.github/.github/workflows/dependency-alignment.yml@7d487ed8d9160dd353fc0019024b85e129f3f12c
     with:
       baseline: scripts/dependency_alignment_baseline.json
 
