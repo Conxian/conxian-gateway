@@ -73,3 +73,10 @@ conxian_engine = { path = "internal/engine" }
 conxian_api = { path = "internal/api" }
 conxian_compliance = { path = "internal/compliance" }
 conxian_core = { path = "pkg/conxian-core" }
+
+# Vendored `lightning` 0.0.125 with one type-inference fix so the pinned
+# rust-dlc stack (dlc 0.8.0 @8e6a75f) compiles on the workspace toolchain.
+# Only reached when the `dlc-runtime` feature enables the optional DLC deps.
+# Remove once rust-dlc tracks a `lightning` release that builds on Rust >= 1.90.
+[patch.crates-io]
+lightning = { path = "vendor/lightning" }

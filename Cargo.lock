@@ -948,6 +948,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitcoin-private"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73290177011694f38ec25e165d0387ab7ea749a4b81cd4c80dae5988229f7a57"
+
+[[package]]
 name = "bitcoin-units"
 version = "0.1.102"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1620,10 +1626,13 @@ dependencies = [
  "bp-esplora",
  "commit_verify",
  "conxian_core",
+ "dlc",
+ "dlc-messages",
  "fs2",
  "hex",
  "lib-conxian-core",
  "libc",
+ "lightning 0.0.125",
  "minreq 3.0.0",
  "num-bigint 0.5.1",
  "num-traits",
@@ -1633,6 +1642,7 @@ dependencies = [
  "rgb-persist-fs",
  "rgb-std",
  "secp256k1 0.29.100",
+ "secp256k1-zkp",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -1669,7 +1679,7 @@ dependencies = [
  "js-sys",
  "jsonwebtoken",
  "k256 0.14.0",
- "lightning-invoice",
+ "lightning-invoice 0.34.2",
  "musig2",
  "p384",
  "pbkdf2",
@@ -2113,6 +2123,30 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "dlc"
+version = "0.8.0"
+source = "git+https://github.com/p2pderivatives/rust-dlc.git?rev=8e6a75fbc9685e6eafa348edd45a793fcb63fa4d#8e6a75fbc9685e6eafa348edd45a793fcb63fa4d"
+dependencies = [
+ "bitcoin",
+ "miniscript",
+ "secp256k1-sys 0.10.1",
+ "secp256k1-zkp",
+ "serde",
+]
+
+[[package]]
+name = "dlc-messages"
+version = "0.8.0"
+source = "git+https://github.com/p2pderivatives/rust-dlc.git?rev=8e6a75fbc9685e6eafa348edd45a793fcb63fa4d#8e6a75fbc9685e6eafa348edd45a793fcb63fa4d"
+dependencies = [
+ "bitcoin",
+ "dlc",
+ "lightning 0.0.125",
+ "secp256k1-zkp",
+ "serde",
 ]
 
 [[package]]
@@ -3636,7 +3670,7 @@ dependencies = [
  "getrandom 0.2.17",
  "hex",
  "k256 0.14.0",
- "lightning",
+ "lightning 0.2.8",
  "ripemd 0.2.0",
  "secp256k1 0.33.1",
  "semver 1.0.28",
@@ -3679,6 +3713,16 @@ dependencies = [
 
 [[package]]
 name = "lightning"
+version = "0.0.125"
+dependencies = [
+ "bech32 0.9.1",
+ "bitcoin",
+ "lightning-invoice 0.32.0",
+ "lightning-types 0.1.0",
+]
+
+[[package]]
+name = "lightning"
 version = "0.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1cb355abfb61d8ffe201cd5ce6b3e4304c9a897b05988ceed71987f9514fb642"
@@ -3688,10 +3732,21 @@ dependencies = [
  "dnssec-prover",
  "hashbrown 0.13.2",
  "libm",
- "lightning-invoice",
+ "lightning-invoice 0.34.2",
  "lightning-macros",
- "lightning-types",
+ "lightning-types 0.3.5",
  "possiblyrandom",
+]
+
+[[package]]
+name = "lightning-invoice"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90ab9f6ea77e20e3129235e62a2e6bd64ed932363df104e864ee65ccffb54a8f"
+dependencies = [
+ "bech32 0.9.1",
+ "bitcoin",
+ "lightning-types 0.1.0",
 ]
 
 [[package]]
@@ -3702,7 +3757,7 @@ checksum = "5e874476e461bcca94ae30335bc5263f126f9219fdbd7bde6e02b530dbaa6567"
 dependencies = [
  "bech32 0.11.1",
  "bitcoin",
- "lightning-types",
+ "lightning-types 0.3.5",
 ]
 
 [[package]]
@@ -3714,6 +3769,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "lightning-types"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1083b8d9137000edf3bfcb1ff011c0d25e0cdd2feb98cc21d6765e64a494148f"
+dependencies = [
+ "bech32 0.9.1",
+ "bitcoin",
+ "hex-conservative 0.2.3",
 ]
 
 [[package]]
@@ -5353,6 +5419,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b2992d4a3cd244539a7d5d0966aadbe5ca7fb868a5d7e38c29499b9e709bbd"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "secp256k1-zkp"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "52a44aed3002b5ae975f8624c5df3a949cfbf00479e18778b6058fcd213b76e3"
+dependencies = [
+ "bitcoin-private",
+ "rand 0.8.8",
+ "secp256k1 0.29.100",
+ "secp256k1-zkp-sys",
+ "serde",
+]
+
+[[package]]
+name = "secp256k1-zkp-sys"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57f08b2d0b143a22e07f798ae4f0ab20d5590d7c68e0d090f2088a48a21d1654"
+dependencies = [
+ "cc",
+ "secp256k1-sys 0.10.1",
 ]
 
 [[package]]

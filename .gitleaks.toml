@@ -8,4 +8,6 @@ description = "Allow the existing test-suite exception and the one known synthet
 paths = [
     "cmd/gateway/tests/",
     '''^internal/engine/tests/fixtures/groth16/bitvm_fixture\.json$''',
+    # Vendored third-party crate (lightning 0.0.125) carries upstream test vectors.
+    '''^vendor/lightning/''',
 ]
