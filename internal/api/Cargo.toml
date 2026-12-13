@@ -45,3 +45,4 @@ nwc = { version = "0.45", default-features = false }
 
 [dev-dependencies]
 wiremock = { workspace = true }
+musig2 = { workspace = true }

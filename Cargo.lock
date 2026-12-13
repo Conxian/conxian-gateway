@@ -1531,6 +1531,7 @@ dependencies = [
  "lib-conxian-core",
  "md-5",
  "minreq 3.0.0",
+ "musig2",
  "nwc",
  "rand 0.10.5",
  "redis",

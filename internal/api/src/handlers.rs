@@ -1900,6 +1900,89 @@ pub async fn aggregate_musig2_keys(
     Ok(Json(aggregated))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct MuSig2AggregateSignaturesRequest {
+    pub aggregated_key: conxian_core::musig2::MuSig2AggregatedKey,
+    pub partial_signatures: Vec<conxian_core::musig2::MuSig2PartialSignature>,
+    /// Hex-encoded 32-byte BIP-340 message hash the partial signatures sign.
+    pub message_hash: String,
+}
+
+/// Aggregates BIP-327 partial signatures and verifies the final BIP-340
+/// signature against the aggregated key. Stateless: no secret key is accepted
+/// or retained.
+pub async fn aggregate_musig2_signatures(
+    Json(req): Json<MuSig2AggregateSignaturesRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let bad_request =
+        |message: String| (StatusCode::BAD_REQUEST, Json(json!({ "error": message })));
+
+    let message_bytes = hex::decode(&req.message_hash)
+        .map_err(|e| bad_request(format!("message_hash must be hex: {e}")))?;
+    let message_hash: [u8; 32] = message_bytes
+        .as_slice()
+        .try_into()
+        .map_err(|_| bad_request("message_hash must be exactly 32 bytes".to_string()))?;
+
+    let expected = &req.aggregated_key.participant_pubkeys;
+    if req.partial_signatures.len() != expected.len() {
+        return Err(bad_request(format!(
+            "incomplete partial signatures: got {}, expected {}",
+            req.partial_signatures.len(),
+            expected.len()
+        )));
+    }
+    for (index, partial) in req.partial_signatures.iter().enumerate() {
+        if partial.participant_pubkey != expected[index] {
+            return Err(bad_request(format!(
+                "partial signature {index} does not match participant pubkey {}",
+                expected[index]
+            )));
+        }
+    }
+
+    let signature = conxian_core::musig2::aggregate_musig2_signatures(
+        &req.aggregated_key,
+        &req.partial_signatures,
+        &message_hash,
+    )
+    .map_err(|e| bad_request(e.to_string()))?;
+
+    let signature_bytes = hex::decode(&signature)
+        .map_err(|e| bad_request(format!("aggregated signature is not hex: {e}")))?;
+    let schnorr_signature = secp256k1::schnorr::Signature::from_slice(&signature_bytes)
+        .map_err(|e| bad_request(format!("aggregated signature is not BIP-340: {e}")))?;
+
+    let aggregated_bytes = hex::decode(&req.aggregated_key.aggregated_pubkey)
+        .map_err(|e| bad_request(format!("aggregated_pubkey is not hex: {e}")))?;
+    let xonly_bytes = match aggregated_bytes.len() {
+        33 => &aggregated_bytes[1..],
+        32 => &aggregated_bytes[..],
+        _ => {
+            return Err(bad_request(
+                "aggregated_pubkey must be 32-byte x-only or 33-byte compressed".to_string(),
+            ))
+        }
+    };
+    let aggregated_xonly = secp256k1::XOnlyPublicKey::from_slice(xonly_bytes)
+        .map_err(|e| bad_request(format!("aggregated_pubkey is not a valid x-only key: {e}")))?;
+
+    secp256k1::Secp256k1::verification_only()
+        .verify_schnorr(
+            &schnorr_signature,
+            &secp256k1::Message::from_digest(message_hash),
+            &aggregated_xonly,
+        )
+        .map_err(|e| bad_request(format!("aggregated signature does not verify: {e}")))?;
+
+    Ok(Json(json!({
+        "signature": signature,
+        "scheme": "bip327-musig2",
+        "verified": true,
+        "aggregated_pubkey": req.aggregated_key.aggregated_pubkey,
+    })))
+}
+
 pub async fn ingress_spfs(
     headers: HeaderMap,
     State(state): State<AppState>,
@@ -3114,5 +3197,86 @@ mod readiness_tests {
     #[test]
     fn build_identity_falls_back_to_unknown_without_env() {
         assert_eq!(build_identity("CONXIAN_NOT_SET_ANYWHERE"), "unknown");
+    }
+}
+
+#[cfg(test)]
+mod musig2_signature_tests {
+    use super::*;
+    use musig2::{sign_partial, KeyAggContext, SecNonce};
+
+    fn request() -> MuSig2AggregateSignaturesRequest {
+        let seckeys = [
+            musig2::secp::Scalar::from_slice(&[0x11u8; 32]).unwrap(),
+            musig2::secp::Scalar::from_slice(&[0x22u8; 32]).unwrap(),
+        ];
+        let points: Vec<musig2::secp::Point> =
+            seckeys.iter().map(|sk| sk.base_point_mul()).collect();
+        let pubkey_hexes: Vec<String> = points.iter().map(|p| hex::encode(p.serialize())).collect();
+        let aggregated_key = conxian_core::musig2::aggregate_musig2_pubkeys(&pubkey_hexes).unwrap();
+        let key_agg_ctx = KeyAggContext::new(points.clone()).unwrap();
+        let aggregated_point: musig2::secp::Point = key_agg_ctx.aggregated_pubkey();
+        let message = [0x42u8; 32];
+        let sec_nonces: Vec<SecNonce> = seckeys
+            .iter()
+            .enumerate()
+            .map(|(i, sk)| {
+                SecNonce::generate([i as u8 + 1; 32], *sk, aggregated_point, message, [0u8; 0])
+            })
+            .collect();
+        let pub_nonces: Vec<musig2::PubNonce> =
+            sec_nonces.iter().map(|n| n.public_nonce()).collect();
+        let aggregated_nonce = musig2::AggNonce::sum(pub_nonces.clone());
+        let mut partial_signatures = Vec::new();
+        for (i, sk) in seckeys.iter().enumerate() {
+            let partial: musig2::PartialSignature = sign_partial(
+                &key_agg_ctx,
+                *sk,
+                sec_nonces[i].clone(),
+                &aggregated_nonce,
+                message,
+            )
+            .unwrap();
+            partial_signatures.push(conxian_core::musig2::MuSig2PartialSignature {
+                participant_pubkey: pubkey_hexes[i].clone(),
+                partial_signature: hex::encode(partial.serialize()),
+                nonce: hex::encode(pub_nonces[i].serialize()),
+            });
+        }
+        MuSig2AggregateSignaturesRequest {
+            aggregated_key,
+            partial_signatures,
+            message_hash: hex::encode(message),
+        }
+    }
+
+    #[tokio::test]
+    async fn aggregates_and_verifies_a_two_party_signature() {
+        let Json(response) = aggregate_musig2_signatures(Json(request())).await.unwrap();
+        assert_eq!(response["verified"].as_bool(), Some(true));
+        assert_eq!(response["scheme"].as_str(), Some("bip327-musig2"));
+        assert_eq!(response["signature"].as_str().map(str::len), Some(128));
+    }
+
+    #[tokio::test]
+    async fn rejects_a_mismatched_participant_order() {
+        let mut request = request();
+        request.partial_signatures.swap(0, 1);
+        let (status, body) = aggregate_musig2_signatures(Json(request))
+            .await
+            .unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.0["error"].as_str().unwrap().contains("does not match"));
+    }
+
+    #[tokio::test]
+    async fn rejects_a_non_32_byte_message_hash() {
+        let mut request = request();
+        request.message_hash = "00".to_string();
+        let (status, body) = aggregate_musig2_signatures(Json(request))
+            .await
+            .unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(body.0["error"].as_str().unwrap().contains("32 bytes"));
     }
 }
