@@ -1,3 +1,5 @@
+pub mod measured_inputs;
+
 use crate::shutdown::sleep_or_shutdown;
 use crate::stacks::alex::AlexClient;
 use conxian_core::{ConxianError, ConxianResult, SharedState};
