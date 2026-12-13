@@ -50,11 +50,15 @@ pub use rgb_stash::{IssuerSignatureValidator, RejectIssuerSignatures};
 pub mod risc0_verifier;
 pub use risc0_verifier::{Risc0Mode, Risc0StfVerifier, Risc0VerificationReceipt};
 pub mod dlc_oracle;
+#[cfg(feature = "dlc-runtime")]
+pub mod dlc_runtime;
 pub use dlc_oracle::{
     DlcAdaptorCet, DlcCet, DlcContractSpec, DlcExecutionEngine, DlcExecutionPayload,
     DlcFundingInput, DlcOracleClient, DlcOutcomePayout, DlcRefundTx, OracleAnnouncement,
     OracleAttestation, ThresholdOracleCoordinator,
 };
+#[cfg(feature = "dlc-runtime")]
+pub use dlc_runtime::{run_stage1_conformance, Stage1ConformanceReport};
 
 pub mod groth16_verifier;
 pub use bitvm_adapter::parse_bitvm_groth16_envelope;

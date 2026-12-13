@@ -1,0 +1,73 @@
+name: DLC runtime conformance
+
+# Feature-gated Stage 1 DLC path (Gateway #729). Kept separate from Rust CI so
+# the default workspace build stays free of the pinned rust-dlc dependency
+# stack; the conformance test is the gate that proves the lifted fixture.
+
+on:
+  pull_request:
+    paths:
+      - "internal/engine/src/bitcoin/dlc_runtime.rs"
+      - "internal/engine/tests/dlc_runtime_conformance.rs"
+      - "internal/engine/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "vendor/lightning/**"
+      - ".github/workflows/dlc-runtime-conformance.yml"
+  push:
+    branches: [main, staged, dev]
+    paths:
+      - "internal/engine/src/bitcoin/dlc_runtime.rs"
+      - "internal/engine/tests/dlc_runtime_conformance.rs"
+      - "internal/engine/Cargo.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "vendor/lightning/**"
+      - ".github/workflows/dlc-runtime-conformance.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  conformance:
+    name: Stage 1 conformance (dlc-runtime)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install declared minimum Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100.0"
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-dlc-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-dlc-
+            ${{ runner.os }}-cargo-
+
+      - name: Lint the feature path
+        run: cargo clippy -p conxian_engine --features dlc-runtime --all-targets -- -D warnings
+
+      - name: Run the lifted Stage 1 fixture
+        run: cargo test -p conxian_engine --features dlc-runtime --lib bitcoin::dlc_runtime
+
+      - name: Run the conformance regression
+        run: cargo test -p conxian_engine --features dlc-runtime --test dlc_runtime_conformance

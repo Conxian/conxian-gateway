@@ -402,3 +402,25 @@ Inventory refreshed: `docs/openapi-route-inventory.json` now reports 41 publishe
 - **#531 live feed:** `treasury::measured_inputs::{parse_feed_payload, fetch_measured_input}` fetch one observation over HTTP (engine-side, fail-closed), with 3 feed tests.
 - **#1396:** Redis atomic limiter + rotating bounded audit sink merged; shared Postgres ordering sink remains.
 - Open gateway issues: 33.
+
+## #729 Stage 1 DLC conformance landed (this pass)
+
+The previously blocked port now builds on the workspace toolchain.
+
+- **Root cause of the block:** `dlc 0.8.0` requires `lightning 0.0.125`, which
+  fails on Rust 1.100 with `E0277` (`!: Readable`, rust-lang/rust#148922). The
+  fix is one type annotation in `lightning`'s unused legacy-marker TLV field.
+- **Delivered:** `internal/engine/src/bitcoin/dlc_runtime.rs` (feature
+  `dlc-runtime`), `internal/engine/tests/dlc_runtime_conformance.rs`, and
+  `.github/workflows/dlc-runtime-conformance.yml`. `vendor/lightning` holds the
+  published 0.0.125 crate with the annotation; `[patch.crates-io]` scopes it to
+  the optional DLC graph.
+- **Evidence:** the lifted fixture reproduces funding
+  `f4f0d66c…3334`, CETs `7f724dae…2a97` / `6d3042cc…9ff1`, refund
+  `43d205a9…2199`, final contract `e5e1c77d…2225`, canonical digest
+  `bf13afe7…1f40`, and the offer/accept/sign message hashes; 13 rejection
+  cases fail closed. Unit + integration tests pass; clippy is clean.
+- **Fail-closed preserved:** `POST /api/v1/dlc/bond` remains 501 and now has a
+  regression test.
+- **Still open:** real funding/lifecycle broadcast (#796) and the live oracle
+  feed (#1299). Market capability probes must wait for those.
