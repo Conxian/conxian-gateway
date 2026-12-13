@@ -1596,6 +1596,7 @@ dependencies = [
  "libc",
  "musig2",
  "rusqlite",
+ "secp256k1 0.33.1",
  "serde",
  "serde_json",
  "sha2 0.11.3",

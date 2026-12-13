@@ -147,6 +147,37 @@ Lightning discovery document to L402. That document is shared with the
 stablecoin x402 v2 lane (`conxian_market#176`), so the rename needs a coordinated
 cross-repo change rather than a gateway-only edit.
 
+## Signing plane alignment (2026-12-13)
+
+The SDK is the signing source of truth. `lib-conxian-core` re-exports
+`conxius-enclave-sdk` v2.1.0 signing modules; the gateway must not reimplement
+them.
+
+- Gateway MuSig2 signature aggregation now routes through `SdkMuSig2Signer`
+  (`lib_conxian_core::sdk::signing::musig2_signing::MuSig2Signer`) at
+  `POST /api/v1/musig2/aggregate-signatures`. The endpoint is stateless and
+  accepts no secret key.
+- `pkg/conxian-core/src/musig2.rs` remains a compatibility/test helper; new
+  signing surfaces must use the SDK adapter.
+- SDK version check: `conxius-enclave-sdk` v2.1.0 (latest), `musig2` 0.4.1
+  (latest), `secp256k1` 0.33.1 (latest); `bitcoin` 0.33 is beta-only, so the
+  gateway stays on 0.32.x. `lib-conxian-core` is pinned to an exact commit after
+  the v0.3.3 tag; the SDK rev in that pin is already v2.1.0.
+- Open signing-plane gaps (from #2519):
+  - `conxius-enclave-sdk#943` — Babylon DelegationManager and BitVM2
+    challenge/response signing.
+  - `conxius-enclave-sdk#559` — decentralized signing evidence.
+  - `conxius-enclave-sdk#720` — independent 2-of-3 FROST co-signer.
+  - `conxius-wallet#1121` — synthetic hardware signatures (external plane).
+  - `lib-conxian-core#718` — cryptographic dependency audit.
+  - `conxian-business#1775` — consolidated signing outcome inventory.
+  - `conxian-gateway#975` — `settle_protocol_fee` sign and broadcast.
+  - `conxian-gateway#729` / `#796` — DLC adaptor-signature runtime and
+    broadcast.
+- The DLC CET endpoint still accepts a caller-supplied `signer_secret`; that is
+  not the SDK/enclave plane. Replace it with the SDK `DlcSigner` +
+  `UniversalChainSigner` when an enclave backend is available.
+
 ## Verified already-implemented code (label may lag)
 
 These were read in source this pass and are code-complete; the open issues are
