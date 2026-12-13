@@ -518,6 +518,7 @@ pub fn configure_routes(
                 post(crate::liquidity_lease::quote_handler),
             )
             .layer(axum::Extension(lease_policy))
+            .layer(axum::Extension(crate::liquidity_lease::market_from_env()))
             .layer(middleware::from_fn(move |req, next| {
                 auth_middleware(
                     req,
