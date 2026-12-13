@@ -219,15 +219,30 @@ impl ChainAdapter for FedimintAdapter {
             return Ok(false);
         };
 
-        if signature.is_empty() {
-            return Ok(false);
-        }
-
         let msg = proof_metadata["mint_id"]
             .as_str()
             .unwrap_or("")
             .as_bytes()
             .to_vec();
+
+        // G-FM1: when the proof carries per-guardian attestations, derive the
+        // 2/3 quorum from verified signatures instead of trusting a count.
+        if let Some(attestations_value) = proof_metadata.get("guardian_attestations") {
+            let attestations: Vec<GuardianAttestation> =
+                match serde_json::from_value(attestations_value.clone()) {
+                    Ok(attestations) => attestations,
+                    Err(_) => return Ok(false),
+                };
+            return Ok(verify_guardian_quorum(
+                &attestations,
+                &msg,
+                federation.federation_size,
+            ));
+        }
+
+        if signature.is_empty() {
+            return Ok(false);
+        }
 
         let verified =
             verify_fedimint_blind_signature(signature, &msg, &federation.guardian_pubkeys);
@@ -294,6 +309,44 @@ fn verify_fedimint_blind_signature(
     }
 
     false
+}
+
+/// A guardian's attestation over the federation's state-proof digest.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GuardianAttestation {
+    pub guardian_pubkey: String,
+    pub signature: String,
+}
+
+/// Verify a ≥2/3 guardian quorum over `message`.
+///
+/// Each attestation is a Schnorr signature over `SHA256(guardian_pubkey ||
+/// message)`. Duplicate guardians count once and invalid signatures are
+/// ignored, so the quorum is derived from verified signatures rather than a
+/// caller-supplied count.
+pub fn verify_guardian_quorum(
+    attestations: &[GuardianAttestation],
+    message: &[u8],
+    federation_size: u64,
+) -> bool {
+    if federation_size == 0 {
+        return false;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut valid = 0u64;
+    for attestation in attestations {
+        if !seen.insert(attestation.guardian_pubkey.as_str()) {
+            continue;
+        }
+        if verify_fedimint_blind_signature(
+            &attestation.signature,
+            message,
+            std::slice::from_ref(&attestation.guardian_pubkey),
+        ) {
+            valid += 1;
+        }
+    }
+    valid > 0 && valid * 3 >= federation_size * 2
 }
 
 #[cfg(test)]
@@ -667,5 +720,72 @@ mod tests {
             !result,
             "a rehearsal environment flag must not create a production trust anchor"
         );
+    }
+}
+
+#[cfg(test)]
+mod guardian_quorum_tests {
+    use super::*;
+    use secp256k1::Keypair;
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn guardian(secp: &Secp256k1<secp256k1::All>, byte: u8) -> (String, Keypair) {
+        let sk = secp256k1::SecretKey::from_slice(&[byte; 32]).expect("valid scalar");
+        let keypair = Keypair::from_secret_key(secp, &sk);
+        (hex(&keypair.x_only_public_key().0.serialize()), keypair)
+    }
+
+    fn attestation(secp: &Secp256k1<secp256k1::All>, keypair: &Keypair, message: &[u8]) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(keypair.x_only_public_key().0.serialize());
+        hasher.update(message);
+        let digest: [u8; 32] = hasher.finalize().into();
+        let signature = secp.sign_schnorr_no_aux_rand(&Message::from_digest(digest), keypair);
+        hex(&signature.serialize())
+    }
+
+    #[test]
+    fn two_of_three_guardians_reach_quorum() {
+        let secp = Secp256k1::new();
+        let message = b"fed1qstateproof";
+        let (g1, k1) = guardian(&secp, 11);
+        let (g2, k2) = guardian(&secp, 12);
+        let attestations = vec![
+            GuardianAttestation {
+                guardian_pubkey: g1,
+                signature: attestation(&secp, &k1, message),
+            },
+            GuardianAttestation {
+                guardian_pubkey: g2,
+                signature: attestation(&secp, &k2, message),
+            },
+        ];
+        assert!(verify_guardian_quorum(&attestations, message, 3));
+        assert!(!verify_guardian_quorum(&attestations[..1], message, 3));
+    }
+
+    #[test]
+    fn duplicate_or_invalid_attestations_do_not_count() {
+        let secp = Secp256k1::new();
+        let message = b"fed1qstateproof2";
+        let (g1, k1) = guardian(&secp, 13);
+        let (g2, _) = guardian(&secp, 14);
+        let valid = GuardianAttestation {
+            guardian_pubkey: g1,
+            signature: attestation(&secp, &k1, message),
+        };
+        let duplicate = vec![valid.clone(), valid.clone()];
+        assert!(!verify_guardian_quorum(&duplicate, message, 3));
+        let invalid = vec![
+            valid,
+            GuardianAttestation {
+                guardian_pubkey: g2,
+                signature: "00".repeat(64),
+            },
+        ];
+        assert!(!verify_guardian_quorum(&invalid, message, 3));
     }
 }
