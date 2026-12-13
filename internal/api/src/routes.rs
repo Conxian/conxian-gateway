@@ -173,12 +173,10 @@ pub fn configure_routes(
             Router::new(),
             crate::route_registry::PUBLIC_ROUTES,
         ))
-        .route(
-            "/billing/subscribe",
-            post(crate::billing::subscribe_handler),
-        )
-        .route("/billing/verify", post(crate::billing::verify_handler))
-        .route("/billing/quote", post(crate::billing::quote_handler))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PUBLIC_BILLING_ROUTES,
+        ))
         // Card checkout: returns a Paystack hosted-checkout URL stamped with the
         // tenant. The price is server-side; the request names only a tenant and
         // an email. 503 when the rail has no plan and no amount.
@@ -505,19 +503,13 @@ pub fn configure_routes(
     // https://api.conxian-labs.com/v1/agent in production. Multi-tenant keys or
     // Fusion JWTs are accepted; legacy institutional bearer tokens remain valid.
     let managed_routes = Router::new()
-        // Bare discovery root: the path the signup flow advertises. Must resolve
-        // for a freshly signed-up tenant (gateway#2315).
-        .route("/agent", get(crate::capabilities::get_agent_root))
-        .route(
-            "/agent/capabilities",
-            get(crate::capabilities::get_capabilities),
-        )
-        .route("/agent/settle", post(handlers::settle_job_card))
-        // Proposal-only settlement and self-service account/key rotation are
-        // mounted from the shared registry below, so the router and the
-        // discovery document cannot drift.
-        .route("/agent/verify", post(handlers::verify_attestation))
-        .route("/agent/chains", get(handlers::list_supported_chains))
+        // Core agent operations (discovery root, capabilities, chains, settle,
+        // verify) are mounted from the shared registry below, so the router and
+        // the discovery document cannot drift.
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::AGENT_CORE_ROUTES,
+        ))
         // Metered customer operations moved off the admin router so a `cxn_agent_*`
         // key can use them (gateway#1133). Same paths -> metering unchanged; both
         // are mounted from the shared registry below.

@@ -146,6 +146,28 @@ macro_rules! get_route_doc {
     };
 }
 
+/// Like [`get_route_doc!`] but for `POST` operations with a hand-authored
+/// OpenAPI operation builder.
+macro_rules! post_route_doc {
+    ($name:ident, $path:literal, $handler:path, $op:literal, $summary:literal, $auth:expr, $availability:expr, $openapi:path $(,)?) => {
+        pub const $name: RouteSpec = RouteSpec {
+            method: HttpMethod::Post,
+            path: $path,
+            operation_id: $op,
+            summary: $summary,
+            auth: $auth,
+            availability: $availability,
+            build: {
+                fn build() -> MethodRouter<AppState> {
+                    post($handler)
+                }
+                build
+            },
+            openapi: Some($openapi),
+        };
+    };
+}
+
 macro_rules! get_route {
     ($name:ident, $path:literal, $handler:path, $op:literal, $summary:literal, $auth:expr, $availability:expr $(,)?) => {
         route!(
@@ -374,6 +396,201 @@ get_route_doc!(
     chains_rpc_openapi,
 );
 
+// --- Billing (public) surface ---------------------------------------------
+
+fn billing_quote_openapi() -> Value {
+    json!({
+        "operationId": "billingQuote",
+        "summary": "Price a subscription plan (USD target + sats quote)",
+        "description": "Returns monthly_sats, monthly_usd_cents, fx_rate_usd_per_btc and quote_expires_at. Fails closed with 503 when BILLING_BTC_USD_REFERENCE is unset for USD-priced plans.",
+        "requestBody": {
+            "required": true,
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingQuoteRequest" } } }
+        },
+        "responses": {
+            "200": { "description": "Quoted price." },
+            "503": { "description": "USD reference not configured (fail-closed)." },
+            "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+    })
+}
+
+fn billing_subscribe_openapi() -> Value {
+    json!({
+        "operationId": "billingSubscribe",
+        "summary": "Create a subscription checkout",
+        "responses": {
+            "200": { "description": "Checkout session." },
+            "402": { "$ref": "#/components/responses/PaymentRequired" }
+        }
+    })
+}
+
+fn billing_verify_openapi() -> Value {
+    json!({
+        "operationId": "billingVerify",
+        "summary": "Verify a billing webhook signature",
+        "responses": { "200": { "description": "Verification result." } }
+    })
+}
+
+post_route_doc!(
+    BILLING_QUOTE,
+    "/billing/quote",
+    crate::billing::quote_handler,
+    "billingQuote",
+    "Price a subscription plan (USD target + sats quote)",
+    AuthPlane::Public,
+    Availability::Live,
+    billing_quote_openapi,
+);
+
+post_route_doc!(
+    BILLING_SUBSCRIBE,
+    "/billing/subscribe",
+    crate::billing::subscribe_handler,
+    "billingSubscribe",
+    "Create a subscription checkout",
+    AuthPlane::Public,
+    Availability::Live,
+    billing_subscribe_openapi,
+);
+
+post_route_doc!(
+    BILLING_VERIFY,
+    "/billing/verify",
+    crate::billing::verify_handler,
+    "billingVerify",
+    "Verify a billing webhook signature",
+    AuthPlane::Public,
+    Availability::Live,
+    billing_verify_openapi,
+);
+
+/// Public, unauthenticated billing operations mounted on the `/api/v1` public
+/// router.
+pub const PUBLIC_BILLING_ROUTES: &[RouteSpec] = &[BILLING_QUOTE, BILLING_SUBSCRIBE, BILLING_VERIFY];
+
+// --- Agent core (managed) surface -----------------------------------------
+
+fn agent_root_openapi() -> Value {
+    json!({
+        "operationId": "agentRoot",
+        "summary": "Managed-agent discovery root (the signup-advertised endpoint)",
+        "description": "Discovery document for a signed-up tenant. Links the managed sub-resources. Requires a managed key or bearer token.",
+        "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
+        "responses": {
+            "200": { "description": "Discovery document." },
+            "401": { "description": "Missing or invalid key." }
+        }
+    })
+}
+
+fn agent_capabilities_openapi() -> Value {
+    json!({
+        "operationId": "agentCapabilities",
+        "summary": "Diagnostic registration manifest",
+        "description": "Returns the registered capability/adapter set. This is a diagnostic manifest; it does not assert health or production support.",
+        "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
+        "responses": { "200": { "description": "Capability manifest." } }
+    })
+}
+
+fn agent_chains_openapi() -> Value {
+    json!({
+        "operationId": "agentChains",
+        "summary": "List registered chain adapters",
+        "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
+        "responses": { "200": { "description": "Registered adapters." } }
+    })
+}
+
+fn agent_settle_openapi() -> Value {
+    json!({
+        "operationId": "agentSettle",
+        "summary": "Settle a job card (machine-to-machine)",
+        "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
+        "responses": {
+            "200": { "description": "Settlement accepted." },
+            "402": { "$ref": "#/components/responses/PaymentRequired" },
+            "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+    })
+}
+
+fn agent_verify_openapi() -> Value {
+    json!({
+        "operationId": "agentVerify",
+        "summary": "Verify an attestation",
+        "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
+        "responses": { "200": { "description": "Verification result." } }
+    })
+}
+
+get_route_doc!(
+    AGENT_ROOT,
+    "/agent",
+    crate::capabilities::get_agent_root,
+    "agentRoot",
+    "Managed-agent discovery root (the signup-advertised endpoint)",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    agent_root_openapi,
+);
+
+get_route_doc!(
+    AGENT_CAPABILITIES,
+    "/agent/capabilities",
+    crate::capabilities::get_capabilities,
+    "agentCapabilities",
+    "Diagnostic registration manifest",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    agent_capabilities_openapi,
+);
+
+get_route_doc!(
+    AGENT_CHAINS,
+    "/agent/chains",
+    crate::handlers::list_supported_chains,
+    "agentChains",
+    "List registered chain adapters",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    agent_chains_openapi,
+);
+
+post_route_doc!(
+    AGENT_SETTLE,
+    "/agent/settle",
+    crate::handlers::settle_job_card,
+    "agentSettle",
+    "Settle a job card (machine-to-machine)",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    agent_settle_openapi,
+);
+
+post_route_doc!(
+    AGENT_VERIFY,
+    "/agent/verify",
+    crate::handlers::verify_attestation,
+    "agentVerify",
+    "Verify an attestation",
+    AuthPlane::ManagedKey,
+    Availability::Live,
+    agent_verify_openapi,
+);
+
+/// Core managed-agent operations mounted on the managed agent router.
+pub const AGENT_CORE_ROUTES: &[RouteSpec] = &[
+    AGENT_ROOT,
+    AGENT_CAPABILITIES,
+    AGENT_CHAINS,
+    AGENT_SETTLE,
+    AGENT_VERIFY,
+];
+
 /// Public, unauthenticated routes mounted on the `/api/v1` public router.
 pub const PUBLIC_ROUTES: &[RouteSpec] = &[HEALTH, HEALTH_LIVE, HEALTH_READY, CHAINS_RPC];
 
@@ -417,7 +634,12 @@ pub fn mount_all(mut router: Router<AppState>, specs: &[RouteSpec]) -> Router<Ap
 /// Add the registry to the OpenAPI document: live operations into `paths`,
 /// registered ones into `x-conxian-registered` with their real status.
 pub fn extend_openapi(doc: &mut Value) {
-    for spec in AGENT_SURFACE_ROUTES.iter().chain(PUBLIC_ROUTES.iter()) {
+    for spec in AGENT_SURFACE_ROUTES
+        .iter()
+        .chain(PUBLIC_ROUTES.iter())
+        .chain(PUBLIC_BILLING_ROUTES.iter())
+        .chain(AGENT_CORE_ROUTES.iter())
+    {
         match spec.availability {
             Availability::Live => {
                 doc["paths"][spec.openapi_path()][spec.method.as_str()] = spec.openapi_operation();

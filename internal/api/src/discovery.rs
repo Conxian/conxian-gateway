@@ -135,94 +135,12 @@ fn openapi_document() -> Value {
         // shared route registry (`route_registry::PUBLIC_ROUTES`); they are not
         // duplicated here.
         "paths": {
-            "/api/v1/billing/quote": {
-                "post": {
-                    "operationId": "billingQuote",
-                    "summary": "Price a subscription plan (USD target + sats quote)",
-                    "description": "Returns monthly_sats, monthly_usd_cents, fx_rate_usd_per_btc and quote_expires_at. Fails closed with 503 when BILLING_BTC_USD_REFERENCE is unset for USD-priced plans.",
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingQuoteRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Quoted price." },
-                        "503": { "description": "USD reference not configured (fail-closed)." },
-                        "429": { "$ref": "#/components/responses/TooManyRequests" }
-                    }
-                }
-            },
-            "/api/v1/billing/subscribe": {
-                "post": {
-                    "operationId": "billingSubscribe",
-                    "summary": "Create a subscription checkout",
-                    "responses": {
-                        "200": { "description": "Checkout session." },
-                        "402": { "$ref": "#/components/responses/PaymentRequired" }
-                    }
-                }
-            },
-            "/api/v1/billing/verify": {
-                "post": {
-                    "operationId": "billingVerify",
-                    "summary": "Verify a billing webhook signature",
-                    "responses": { "200": { "description": "Verification result." } }
-                }
-            },
             "/api/v1/billing/balance": {
                 "get": {
                     "operationId": "billingBalance",
                     "summary": "Read the caller's credit balance",
                     "security": [{ "bearerAuth": [] }, { "managedKey": [] }],
                     "responses": { "200": { "description": "Current balance." } }
-                }
-            },
-            "/api/v1/agent": {
-                "get": {
-                    "operationId": "agentRoot",
-                    "summary": "Managed-agent discovery root (the signup-advertised endpoint)",
-                    "description": "Discovery document for a signed-up tenant. Links the managed sub-resources. Requires a managed key or bearer token.",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": {
-                        "200": { "description": "Discovery document." },
-                        "401": { "description": "Missing or invalid key." }
-                    }
-                }
-            },
-            "/api/v1/agent/capabilities": {
-                "get": {
-                    "operationId": "agentCapabilities",
-                    "summary": "Diagnostic registration manifest",
-                    "description": "Returns the registered capability/adapter set. This is a diagnostic manifest; it does not assert health or production support.",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": { "200": { "description": "Capability manifest." } }
-                }
-            },
-            "/api/v1/agent/chains": {
-                "get": {
-                    "operationId": "agentChains",
-                    "summary": "List registered chain adapters",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": { "200": { "description": "Registered adapters." } }
-                }
-            },
-            "/api/v1/agent/settle": {
-                "post": {
-                    "operationId": "agentSettle",
-                    "summary": "Settle a job card (machine-to-machine)",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": {
-                        "200": { "description": "Settlement accepted." },
-                        "402": { "$ref": "#/components/responses/PaymentRequired" },
-                        "429": { "$ref": "#/components/responses/TooManyRequests" }
-                    }
-                }
-            },
-            "/api/v1/agent/verify": {
-                "post": {
-                    "operationId": "agentVerify",
-                    "summary": "Verify an attestation",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": { "200": { "description": "Verification result." } }
                 }
             },
             "/api/v1/capabilities": {
@@ -564,15 +482,7 @@ mod tests {
     /// route added to or removed from the document without updating its source
     /// is caught in CI.
     const HAND_WRITTEN_PUBLIC_PATHS: &[(&str, &str)] = &[
-        ("post", "/api/v1/billing/quote"),
-        ("post", "/api/v1/billing/subscribe"),
-        ("post", "/api/v1/billing/verify"),
         ("get", "/api/v1/billing/balance"),
-        ("get", "/api/v1/agent"),
-        ("get", "/api/v1/agent/capabilities"),
-        ("get", "/api/v1/agent/chains"),
-        ("post", "/api/v1/agent/settle"),
-        ("post", "/api/v1/agent/verify"),
         ("get", "/api/v1/capabilities"),
         ("get", "/api/v1/chains/list"),
         ("post", "/api/v1/onboard"),
@@ -614,6 +524,8 @@ mod tests {
         let mut expected: BTreeSet<(String, String)> = BTreeSet::new();
         for spec in crate::route_registry::PUBLIC_ROUTES
             .iter()
+            .chain(crate::route_registry::PUBLIC_BILLING_ROUTES.iter())
+            .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
         {
             if spec.is_published() {
@@ -627,6 +539,8 @@ mod tests {
         // A route must have exactly one source: registry or hand-written.
         for spec in crate::route_registry::PUBLIC_ROUTES
             .iter()
+            .chain(crate::route_registry::PUBLIC_BILLING_ROUTES.iter())
+            .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
         {
             if !spec.is_published() {
