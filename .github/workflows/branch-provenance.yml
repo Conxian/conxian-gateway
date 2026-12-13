@@ -1,0 +1,27 @@
+name: Branch Provenance
+
+# Advisory backmerge guard (issue #1394): fails when main has run ahead of
+# staged/dev, i.e. the promotion was not yet backmerged. Scheduled + manual only,
+# so it never blocks a pull request (PR routing is enforced separately by
+# branch-promotion-policy.yml).
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provenance:
+    name: main ⊆ staged ⊆ dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check backmerge provenance
+        run: bash scripts/check_branch_provenance.sh

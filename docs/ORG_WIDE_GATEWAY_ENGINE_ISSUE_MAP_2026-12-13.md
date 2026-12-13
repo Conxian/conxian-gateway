@@ -293,3 +293,12 @@ Executed as phased, verified subagent tasks (orchestrator ran the gates and comm
   unauthenticated public router and read a caller-supplied `tenant_id`
   (cross-tenant read) while the doc declared auth. Moved to `managed_routes`,
   scoped to `TenantContext`, regression test added.
+
+## Branch provenance (#1394)
+
+At 2026-12-13 the promotion chain was clean and fast-forwardable: `dev ⊆ staged ⊆ main`
+(main 20 ahead of staged, staged 20 ahead of dev; zero commits the other way). Added
+`scripts/check_branch_provenance.sh` (asserts `main ⊆ staged ⊆ dev`) with a scheduled,
+non-blocking `.github/workflows/branch-provenance.yml`, and `scripts/backmerge.sh`
+(ff-only, dry-run by default, refuses anything that needs a real merge). Reconcile with
+`scripts/backmerge.sh --apply`; the PR *routing* rules stay in `branch-promotion-policy.yml`.
