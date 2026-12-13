@@ -7,6 +7,7 @@ compile_error!("feature `mock-integrations` must not be enabled in release build
 
 pub mod a2p;
 pub mod admin;
+pub mod audit;
 pub mod auth;
 pub mod billing;
 pub mod billing_strike;
@@ -19,6 +20,7 @@ pub mod device;
 pub mod discovery;
 pub mod fiat;
 pub mod handlers;
+pub mod l402;
 pub mod lightning;
 pub mod liquidity;
 pub mod m2m_auth;

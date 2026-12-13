@@ -404,6 +404,9 @@ pub struct IssuedChallenge {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct X402ChallengeResponse {
     pub challenge: String,
+    /// The invoice payment hash, committed into the L402 macaroon identifier so
+    /// a client can prove payment with the preimage alone (stateless).
+    pub payment_hash: String,
     pub bolt11: String,
     pub amount_satoshi: u64,
     pub asset: String,
@@ -482,6 +485,7 @@ impl LightningAdapter {
             .insert(challenge.clone(), record);
         Ok(X402ChallengeResponse {
             challenge,
+            payment_hash: issued.payment_hash,
             bolt11: issued.bolt11,
             amount_satoshi: amount_sats,
             asset: crate::x402::X402_ASSET.to_string(),
@@ -558,6 +562,24 @@ impl LightningAdapter {
         }
 
         Ok(record)
+    }
+
+    /// Claim a payment hash presented through a stateless L402 credential so a
+    /// settled preimage cannot be replayed across calls. Shares the same replay
+    /// guard as [`Self::verify_challenge`], so the server-state and L402 paths
+    /// cannot each spend the same payment.
+    pub fn claim_l402_payment(&self, payment_hash: &str) -> Result<(), LightningAdapterError> {
+        if self
+            .replay_guard
+            .claim(payment_hash)
+            .map_err(|e| LightningAdapterError::ReplayStoreFailure { detail: e })?
+        {
+            Ok(())
+        } else {
+            Err(LightningAdapterError::ReplayDetected {
+                challenge: payment_hash.to_string(),
+            })
+        }
     }
 
     pub async fn execute_payment(
@@ -1109,6 +1131,21 @@ mod additional_lightning_tests {
         let response = backend.settle_payment(request).await.unwrap();
         assert!(response.preimage.contains("c1"));
         assert_eq!(response.proof, "some-random-ref");
+    }
+
+    #[test]
+    fn l402_payment_hash_claimed_exactly_once() {
+        // The stateless L402 path and the server-state path share one replay
+        // guard, so a settled preimage cannot be spent twice.
+        let adapter = LightningAdapter::new(Arc::new(SimulatedLightningBackend));
+        let payment_hash = "a".repeat(64);
+        adapter
+            .claim_l402_payment(&payment_hash)
+            .expect("first claim succeeds");
+        assert!(matches!(
+            adapter.claim_l402_payment(&payment_hash),
+            Err(LightningAdapterError::ReplayDetected { .. })
+        ));
     }
 
     /// A backend that implements the server-issued invoice flow with a fixed

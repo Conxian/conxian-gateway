@@ -19,7 +19,7 @@
 
 use crate::credit_ledger::{credit_expiry_seconds, CreditLedger, CustomerType, PrepayQuote, Term};
 use crate::tenant::TenantContext;
-use axum::extract::{Extension, Query};
+use axum::extract::Extension;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1115,11 +1115,6 @@ pub struct VerifyRequest {
     pub customer_type: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub struct BalanceQuery {
-    pub tenant_id: String,
-}
-
 fn parse_req_term(term: Option<&str>) -> Result<Term, (axum::http::StatusCode, String)> {
     parse_term(term).map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))
 }
@@ -1211,12 +1206,15 @@ pub(crate) async fn managed_account_handler(
     }))
 }
 
+/// Read the caller's credit balance. The tenant is taken from the authenticated
+/// `TenantContext` (set by `managed_auth_middleware`), never from the request,
+/// so one tenant cannot read another's balance.
 pub(crate) async fn balance_handler(
-    Query(q): Query<BalanceQuery>,
+    Extension(ctx): Extension<TenantContext>,
 ) -> Result<axum::Json<BalanceResponse>, (axum::http::StatusCode, String)> {
-    let balance = billing_service().balance(&q.tenant_id);
+    let balance = billing_service().balance(&ctx.tenant_id);
     Ok(axum::Json(BalanceResponse {
-        tenant_id: q.tenant_id,
+        tenant_id: ctx.tenant_id,
         balance_sats: balance,
     }))
 }
@@ -1224,6 +1222,16 @@ pub(crate) async fn balance_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn balance_handler_is_scoped_to_the_authenticated_tenant() {
+        let ctx = TenantContext {
+            tenant_id: "tenant-balance-scope".to_string(),
+            tier: "starter".to_string(),
+        };
+        let axum::Json(resp) = balance_handler(Extension(ctx)).await.unwrap();
+        assert_eq!(resp.tenant_id, "tenant-balance-scope");
+    }
 
     struct NoBackendCalls;
 
