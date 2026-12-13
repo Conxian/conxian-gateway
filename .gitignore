@@ -40,3 +40,6 @@ offline_queue.db
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Agent-local state and memory (never committed)
+.openhands/
