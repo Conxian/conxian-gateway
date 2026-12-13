@@ -1,0 +1,64 @@
+name: "Change"
+description: "Propose a normal or emergency change with risk, rollback and verification."
+title: "[change] <service> <what changes>"
+labels:
+  - "type:change"
+  - "state:intake"
+  - "evidence:required"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for a change that is not routine. Routine docs, test and
+        dependency work can go straight to a pull request.
+
+        Public-safe by default: no secrets, customer data, contracts, payment
+        records or exploit detail. A security vulnerability belongs in the private
+        route in [`SECURITY.md`](https://github.com/Conxian/conxian-gateway/blob/main/SECURITY.md), not a public issue.
+  - type: dropdown
+    id: change_type
+    attributes:
+      label: Change type
+      options:
+        - "standard — docs, tests, dependency bump"
+        - "normal — feature, behaviour, config, schema, workflow"
+        - "emergency — incident mitigation or security fix"
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: Affected service
+      options:
+        - "gateway-api — Public API, billing, routing and x402 surface"
+        - "gateway-cli — Installer and operator CLI (`conxian-cli`)"
+        - "other / unknown"
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome and measurable acceptance
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Risk and blast radius
+      description: What can break, for whom, and how it is detected.
+    validations:
+      required: true
+  - type: textarea
+    id: rollback
+    attributes:
+      label: Rollback
+      description: Exact command, workflow or revert that restores the previous state.
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification / evidence
+      description: Checks that must pass, and the evidence that will be attached.
+    validations:
+      required: true
