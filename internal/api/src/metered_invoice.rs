@@ -8,11 +8,6 @@
 //! Pricing constants are the canonical rate card from `conxian_engine::billing`
 //! (ADR-009), so this cannot drift from the site or the engine.
 
-use conxian_engine::billing::{
-    ENTERPRISE_DISCOUNT_BPS, ENTERPRISE_RELAY_THRESHOLD, RELAY_MESSAGE_COST_CENTS,
-    RWA_VERIFICATION_COST_CENTS, SETTLEMENT_OP_COST_CENTS,
-};
-
 /// A tenant's metered amount for one period, priced and converted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MeteredAmount {
@@ -27,19 +22,11 @@ pub struct MeteredAmount {
 
 /// Metered-only cost (the `$200/mo` base is a separate subscription).
 ///
-/// Applies the enterprise volume discount to the metered subtotal alone — the
-/// base fee is not discounted here because it is billed separately.
-pub fn metered_cost_cents(relay: u64, rwa: u64, settlement: u64) -> u64 {
-    let subtotal = relay
-        .saturating_mul(RELAY_MESSAGE_COST_CENTS)
-        .saturating_add(rwa.saturating_mul(RWA_VERIFICATION_COST_CENTS))
-        .saturating_add(settlement.saturating_mul(SETTLEMENT_OP_COST_CENTS));
-    if relay >= ENTERPRISE_RELAY_THRESHOLD {
-        subtotal.saturating_sub(subtotal.saturating_mul(ENTERPRISE_DISCOUNT_BPS) / 10_000)
-    } else {
-        subtotal
-    }
-}
+/// Delegates to [`conxian_engine::billing::metered_cost_cents`] so the invoice
+/// and the MRR report cannot price the same usage differently, and the
+/// enterprise discount applies only to relay messages above the threshold, so
+/// the bill never falls when usage rises (gateway #1469).
+pub use conxian_engine::billing::metered_cost_cents;
 
 /// Convert USD cents to ZAR cents at the given ZAR-per-USD rate.
 ///
@@ -441,6 +428,10 @@ pub async fn charge_cycle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use conxian_engine::billing::{
+        ENTERPRISE_DISCOUNT_BPS, ENTERPRISE_RELAY_THRESHOLD, RELAY_MESSAGE_COST_CENTS,
+        RWA_VERIFICATION_COST_CENTS, SETTLEMENT_OP_COST_CENTS,
+    };
 
     #[test]
     fn metered_cost_matches_the_rate_card() {
@@ -453,17 +444,32 @@ mod tests {
     }
 
     #[test]
-    fn enterprise_discount_applies_to_the_metered_subtotal_only() {
-        // Just below the threshold: no discount.
-        let below = metered_cost_cents(ENTERPRISE_RELAY_THRESHOLD - 1, 0, 0);
+    fn enterprise_discount_applies_only_to_messages_above_the_threshold() {
+        let threshold = ENTERPRISE_RELAY_THRESHOLD;
+        let full = threshold * RELAY_MESSAGE_COST_CENTS;
+
+        // Below and at the threshold: list price, so the bill is continuous.
         assert_eq!(
-            below,
-            (ENTERPRISE_RELAY_THRESHOLD - 1) * RELAY_MESSAGE_COST_CENTS
+            metered_cost_cents(threshold - 1, 0, 0),
+            (threshold - 1) * RELAY_MESSAGE_COST_CENTS
         );
-        // At the threshold: 20% off the metered subtotal.
-        let at = metered_cost_cents(ENTERPRISE_RELAY_THRESHOLD, 0, 0);
-        let full = ENTERPRISE_RELAY_THRESHOLD * RELAY_MESSAGE_COST_CENTS;
-        assert_eq!(at, full - full * ENTERPRISE_DISCOUNT_BPS / 10_000);
+        assert_eq!(metered_cost_cents(threshold, 0, 0), full);
+
+        // Above it: 20% off the marginal messages only.
+        let above = 10_000;
+        let discounted = above * RELAY_MESSAGE_COST_CENTS * ENTERPRISE_DISCOUNT_BPS / 10_000;
+        assert_eq!(
+            metered_cost_cents(threshold + above, 0, 0),
+            full + above * RELAY_MESSAGE_COST_CENTS - discounted
+        );
+
+        // RWA and settlement keep their list rate: the tier is relay volume.
+        assert_eq!(
+            metered_cost_cents(threshold + above, 10, 10),
+            full + above * RELAY_MESSAGE_COST_CENTS - discounted
+                + 10 * RWA_VERIFICATION_COST_CENTS
+                + 10 * SETTLEMENT_OP_COST_CENTS
+        );
     }
 
     #[test]

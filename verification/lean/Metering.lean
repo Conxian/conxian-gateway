@@ -1,13 +1,15 @@
 /-
 Metered-usage rate card (ADR-009), modeled after the Conxian gateway's
-`internal/api/src/metered_invoice.rs`.
+`internal/engine/src/billing.rs::metered_cost_cents`.
 
 Scope: the integer arithmetic only — the USD-cent rate card and the enterprise
 volume discount. The FX leg is `f64` in the implementation and is deliberately
 not modeled here.
 
-The last theorem is the reason this file exists: the discount applies to the
-whole subtotal at the threshold, so the marginal message is priced negative.
+The shape is *graduated* pricing: the discount covers the relay messages above
+the threshold, never the whole bill, so the bill cannot fall when usage rises.
+The last theorem set states that, and `no_cliff` records the defect that the
+earlier volume-tiered shape produced (gateway #1469).
 -/
 
 namespace Conxian.Metering
@@ -17,63 +19,65 @@ def relayCents : Nat := 1
 def rwaCents : Nat := 5
 def settlementCents : Nat := 10
 def threshold : Nat := 100000
+def discountBps : Nat := 2000
 
-/-- Metered subtotal in USD cents, base fee excluded. -/
-def subtotal (relay rwa settlement : Nat) : Nat :=
-  relay * relayCents + rwa * rwaCents + settlement * settlementCents
+/-- Relay messages at list price up to the threshold, discounted above it. -/
+def relayCost (relay : Nat) : Nat :=
+  let above := relay - threshold
+  relay * relayCents - above * relayCents * discountBps / 10000
 
-/-- Subtotal after the enterprise volume discount, applied to the whole subtotal. -/
+/-- Metered cost in USD cents, base fee excluded. -/
 def meteredCost (relay rwa settlement : Nat) : Nat :=
-  let s := subtotal relay rwa settlement
-  if relay ≥ threshold then s - s * 2000 / 10000 else s
+  relayCost relay + rwa * rwaCents + settlement * settlementCents
 
-/-- The 2000 bps discount is exactly one fifth of the subtotal. -/
-theorem discount_is_a_fifth (s : Nat) : s * 2000 / 10000 = s / 5 := by omega
+/-- The 2000 bps discount is one fifth of the marginal messages. -/
+theorem discount_is_a_fifth (s : Nat) : s * discountBps / 10000 = s / 5 := by
+  simp only [discountBps]
+  omega
 
-/-- Below the threshold the bill is exactly the rate card. -/
-theorem cost_below_threshold {relay rwa settlement : Nat} (h : relay < threshold) :
-    meteredCost relay rwa settlement = subtotal relay rwa settlement := by
-  simp [meteredCost, Nat.not_le.mpr h]
+/-- Below the threshold the relay line is exactly the rate card. -/
+theorem relay_cost_below {relay : Nat} (h : relay < threshold) :
+    relayCost relay = relay * relayCents := by
+  have hz : relay - threshold = 0 := by omega
+  simp [relayCost, hz]
 
-/-- At or above the threshold the bill is the subtotal less a fifth. -/
-theorem cost_above_threshold {relay rwa settlement : Nat} (h : threshold ≤ relay) :
-    meteredCost relay rwa settlement
-      = subtotal relay rwa settlement - subtotal relay rwa settlement / 5 := by
-  simp [meteredCost, h, discount_is_a_fifth]
+/-- At the threshold nothing is discounted, so the bill is continuous. -/
+theorem relay_cost_at_threshold : relayCost threshold = threshold * relayCents := by
+  simp [relayCost, threshold]
+
+/-- The relay line never falls as usage rises. -/
+theorem relay_cost_monotone {a b : Nat} (h : a ≤ b) : relayCost a ≤ relayCost b := by
+  have hd : a * relayCents - (a - threshold) * relayCents * discountBps / 10000
+      ≤ b * relayCents - (b - threshold) * relayCents * discountBps / 10000 := by
+    simp only [relayCents, discountBps]
+    omega
+  simpa [relayCost] using hd
+
+/-- The whole bill never falls as relay usage rises. -/
+theorem cost_monotone_relay {a b rwa settlement : Nat} (h : a ≤ b) :
+    meteredCost a rwa settlement ≤ meteredCost b rwa settlement := by
+  simp only [meteredCost]
+  have := relay_cost_monotone h
+  omega
+
+/-- The discount never exceeds the relay line. -/
+theorem relay_cost_le_gross (relay : Nat) : relayCost relay ≤ relay * relayCents := by
+  simp only [relayCost]
+  exact Nat.sub_le _ _
 
 /-- No usage, no charge. -/
 theorem cost_zero : meteredCost 0 0 0 = 0 := by decide
 
-/-- The discount can never exceed the subtotal. -/
-theorem discounted_le_subtotal (relay rwa settlement : Nat) :
-    meteredCost relay rwa settlement ≤ subtotal relay rwa settlement := by
-  unfold meteredCost
-  split
-  · exact Nat.sub_le _ _
-  · exact Nat.le_refl _
+/-- The bill at the threshold is above the bill one message below it: the cliff
+    that the volume-tiered shape produced (99,999 → $999.99, 100,000 → $800.00)
+    is gone. -/
+theorem no_cliff :
+    meteredCost (threshold - 1) 0 0 < meteredCost threshold 0 0 := by
+  decide
 
-/-- Within the undiscounted regime, more usage never costs less. -/
-theorem monotone_below {a b : Nat} (h : a ≤ b) (hb : b < threshold)
-    (rwa settlement : Nat) :
-    meteredCost a rwa settlement ≤ meteredCost b rwa settlement := by
-  have ha : a < threshold := by omega
-  rw [cost_below_threshold ha, cost_below_threshold hb]
-  simp only [subtotal, relayCents, rwaCents, settlementCents]
-  omega
-
-/-- Within the discounted regime, more usage never costs less. -/
-theorem monotone_above {a b : Nat} (h : a ≤ b) (ha : threshold ≤ a)
-    (rwa settlement : Nat) :
-    meteredCost a rwa settlement ≤ meteredCost b rwa settlement := by
-  have hb : threshold ≤ b := by omega
-  rw [cost_above_threshold ha, cost_above_threshold hb]
-  simp only [subtotal, relayCents, rwaCents, settlementCents]
-  omega
-
-/-- The threshold is a pricing cliff: the tenant one message below it is billed
-    more than the tenant at it, so message number `threshold` has a negative
-    marginal price. -/
-theorem threshold_cliff : meteredCost 99999 0 0 > meteredCost 100000 0 0 := by
+/-- Crossing the threshold raises the bill by exactly one message. -/
+theorem continuous_at_threshold :
+    meteredCost threshold 0 0 - meteredCost (threshold - 1) 0 0 = relayCents := by
   decide
 
 end Conxian.Metering

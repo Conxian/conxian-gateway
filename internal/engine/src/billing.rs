@@ -136,6 +136,8 @@ pub struct MrrReport {
     pub line_items: Vec<LineItem>,
     /// Whether enterprise discount applied.
     pub enterprise_discount_applied: bool,
+    /// Discount in USD cents, on relay messages above the enterprise threshold.
+    pub enterprise_discount_cents: u64,
 }
 
 /// Individual line item in a billing report.
@@ -162,6 +164,7 @@ pub fn compute_mrr(period: BillingPeriod, usage: &UsageMetrics) -> MrrReport {
             total_cost_cents: 0,
             line_items,
             enterprise_discount_applied: false,
+            enterprise_discount_cents: 0,
         };
     }
 
@@ -210,22 +213,46 @@ pub fn compute_mrr(period: BillingPeriod, usage: &UsageMetrics) -> MrrReport {
         total += subtotal;
     }
 
-    // Enterprise volume discount
-    let enterprise_discount = usage.relay_messages >= ENTERPRISE_RELAY_THRESHOLD;
-    let discount_cents = if enterprise_discount {
-        (total * ENTERPRISE_DISCOUNT_BPS) / 10000
-    } else {
-        0
-    };
-    total -= discount_cents;
+    // Enterprise volume discount: applies to the relay messages above the
+    // threshold, never to the whole bill. A threshold-based discount on the whole
+    // subtotal bills a tenant less for using more, so the marginal message at the
+    // threshold carried a negative price (gateway #1469).
+    let relay_above_threshold = usage
+        .relay_messages
+        .saturating_sub(ENTERPRISE_RELAY_THRESHOLD);
+    let discount_cents = relay_above_threshold
+        .saturating_mul(RELAY_MESSAGE_COST_CENTS)
+        .saturating_mul(ENTERPRISE_DISCOUNT_BPS)
+        / 10_000;
+    total = total.saturating_sub(discount_cents);
 
     MrrReport {
         period,
         usage: usage.clone(),
         total_cost_cents: total,
         line_items,
-        enterprise_discount_applied: enterprise_discount,
+        enterprise_discount_applied: discount_cents > 0,
+        enterprise_discount_cents: discount_cents,
     }
+}
+
+/// Metered usage in USD cents, base fee excluded, from the canonical rate card.
+///
+/// The enterprise discount applies only to relay messages above
+/// `ENTERPRISE_RELAY_THRESHOLD`, so the bill never falls when usage rises.
+/// RWA verifications and settlement operations keep their list rate: the
+/// threshold is expressed in relay messages, so only relay volume is tiered.
+pub fn metered_cost_cents(relay_messages: u64, rwa_verifications: u64, settlement_ops: u64) -> u64 {
+    let relay_gross = relay_messages.saturating_mul(RELAY_MESSAGE_COST_CENTS);
+    let relay_above_threshold = relay_messages.saturating_sub(ENTERPRISE_RELAY_THRESHOLD);
+    let relay_discount = relay_above_threshold
+        .saturating_mul(RELAY_MESSAGE_COST_CENTS)
+        .saturating_mul(ENTERPRISE_DISCOUNT_BPS)
+        / 10_000;
+    relay_gross
+        .saturating_sub(relay_discount)
+        .saturating_add(rwa_verifications.saturating_mul(RWA_VERIFICATION_COST_CENTS))
+        .saturating_add(settlement_ops.saturating_mul(SETTLEMENT_OP_COST_CENTS))
 }
 
 /// Converts USD cents to a human-readable dollar string.
@@ -254,8 +281,12 @@ mod shared_catalog_conformance {
             (GatewayDeployment::SelfHosted, 100_000, 1_000, 500, 0),
             (GatewayDeployment::Managed, 0, 0, 0, 20_000),
             (GatewayDeployment::Managed, 99_999, 0, 0, 119_999),
-            (GatewayDeployment::Managed, 100_000, 0, 0, 96_000),
-            (GatewayDeployment::Managed, 100_000, 1_000, 500, 104_000),
+            // At the threshold the tier is reached but nothing is discounted,
+            // so the bill is continuous (gateway #1469).
+            (GatewayDeployment::Managed, 100_000, 0, 0, 120_000),
+            (GatewayDeployment::Managed, 100_000, 1_000, 500, 130_000),
+            // Above it, 20% comes off the 50,000 marginal messages only.
+            (GatewayDeployment::Managed, 150_000, 0, 0, 160_000),
         ] {
             let period = BillingPeriod {
                 start_unix: 0,
@@ -363,12 +394,64 @@ mod tests {
             deployment: GatewayDeployment::Managed,
         };
         let report = compute_mrr(period, &usage);
-        assert!(report.enterprise_discount_applied);
-        // Base fee + 100k relay messages, minus 20% discount
-        let undiscounted =
+        // Reaching the threshold earns the tier but discounts nothing yet: the
+        // discount applies to the messages above it, so the bill is continuous.
+        assert!(!report.enterprise_discount_applied);
+        assert_eq!(report.enterprise_discount_cents, 0);
+        let expected =
             MANAGED_GATEWAY_BASE_FEE_CENTS + ENTERPRISE_RELAY_THRESHOLD * RELAY_MESSAGE_COST_CENTS;
-        let expected = undiscounted - (undiscounted * ENTERPRISE_DISCOUNT_BPS) / 10000;
         assert_eq!(report.total_cost_cents, expected);
+    }
+
+    #[test]
+    fn enterprise_discount_applies_only_to_messages_above_the_threshold() {
+        let period = BillingPeriod {
+            start_unix: 0,
+            end_unix: BILLING_PERIOD_SECONDS,
+            deployment: GatewayDeployment::Managed,
+        };
+        let above = 50_000;
+        let usage = UsageMetrics {
+            relay_messages: ENTERPRISE_RELAY_THRESHOLD + above,
+            ..Default::default()
+        };
+        let report = compute_mrr(period, &usage);
+        assert!(report.enterprise_discount_applied);
+        let expected_discount = above * RELAY_MESSAGE_COST_CENTS * ENTERPRISE_DISCOUNT_BPS / 10_000;
+        assert_eq!(report.enterprise_discount_cents, expected_discount);
+        let expected = MANAGED_GATEWAY_BASE_FEE_CENTS
+            + (ENTERPRISE_RELAY_THRESHOLD + above) * RELAY_MESSAGE_COST_CENTS
+            - expected_discount;
+        assert_eq!(report.total_cost_cents, expected);
+    }
+
+    #[test]
+    fn a_rising_bill_is_never_reduced_by_more_usage() {
+        let period = BillingPeriod {
+            start_unix: 0,
+            end_unix: BILLING_PERIOD_SECONDS,
+            deployment: GatewayDeployment::Managed,
+        };
+        let mut previous = 0;
+        for relay in [
+            0,
+            1,
+            ENTERPRISE_RELAY_THRESHOLD - 1,
+            ENTERPRISE_RELAY_THRESHOLD,
+            ENTERPRISE_RELAY_THRESHOLD + 1,
+            ENTERPRISE_RELAY_THRESHOLD + 5,
+            ENTERPRISE_RELAY_THRESHOLD + 100_000,
+        ] {
+            let usage = UsageMetrics {
+                relay_messages: relay,
+                rwa_verifications: 1_000,
+                settlement_ops: 1_000,
+                ..Default::default()
+            };
+            let total = compute_mrr(period.clone(), &usage).total_cost_cents;
+            assert!(total >= previous, "relay {relay}: {total} < {previous}");
+            previous = total;
+        }
     }
 
     #[test]

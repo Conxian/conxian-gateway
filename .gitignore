@@ -43,3 +43,6 @@ htmlcov/
 
 # Agent-local state and memory (never committed)
 .openhands/
+
+# Lean build artifacts (verification/lean)
+verification/lean/.lake/
