@@ -144,6 +144,13 @@ impl X402ParseError {
     }
 }
 
+/// The standard L402 challenge header value:
+/// `L402 macaroon="<base64url>", invoice="<bolt11>"`. One function so the wire
+/// shape is locked by a test and cannot drift from the L402 agent-spec.
+fn l402_challenge_header(macaroon: &str, invoice: &str) -> String {
+    format!("L402 macaroon=\"{macaroon}\", invoice=\"{invoice}\"")
+}
+
 pub async fn x402_filter(
     State(state): State<AppState>,
     req: Request,
@@ -245,10 +252,7 @@ pub async fn x402_filter(
                         issued.expiry,
                     )
                     .unwrap_or_else(|| issued.challenge.clone());
-                    let l402 = format!(
-                        "L402 macaroon=\"{}\", invoice=\"{}\"",
-                        macaroon, issued.bolt11
-                    );
+                    let l402 = l402_challenge_header(&macaroon, &issued.bolt11);
                     if let Ok(value) = HeaderValue::from_str(&l402) {
                         headers.insert(axum::http::header::WWW_AUTHENTICATE, value);
                     }
@@ -648,6 +652,14 @@ mod tests {
         assert_eq!(v["challenge"], "challenge-id");
         assert_eq!(v["invoice"], "lnbc-invoice");
         assert_eq!(v["resource"], "/settle");
+    }
+
+    #[test]
+    fn l402_challenge_header_uses_standard_scheme() {
+        let header = l402_challenge_header("bWFj", "lnbc1abc");
+        assert_eq!(header, "L402 macaroon=\"bWFj\", invoice=\"lnbc1abc\"");
+        assert!(header.starts_with("L402 macaroon=\""));
+        assert!(header.contains(", invoice=\"lnbc1abc\""));
     }
 
     #[test]

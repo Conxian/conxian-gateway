@@ -28,6 +28,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use tracing::{info, warn};
 
+use crate::audit::{AuditEvent, AuditSink, FileAuditSink, InMemoryAuditSink};
 use crate::mor_webhook::{hash_key, KeyStore};
 use crate::rate_limit::RateLimiter;
 use crate::sentinel::Sentinel;
@@ -35,6 +36,7 @@ use crate::sentinel::Sentinel;
 type HmacSha256 = Hmac<Sha256>;
 
 const DEFAULT_RATE_LIMIT_PER_MINUTE: u32 = 120;
+const DEFAULT_AUDIT_CAPACITY: usize = 256;
 const MAX_FUSION_JWT_REMAINING_TTL_SECONDS: u64 = 900;
 const MAX_TENANT_ID_BYTES: usize = 128;
 
@@ -258,6 +260,8 @@ pub struct ManagedAuth {
     /// When present, a `cxn_agent_*` bearer is resolved by SHA-256 hash against
     /// the store, so a freshly minted key authenticates without any env reload.
     store: Option<Arc<dyn KeyStore>>,
+    /// Append-only audit sink for security-relevant denials (redacted).
+    audit: Arc<dyn AuditSink>,
 }
 
 impl ManagedAuth {
@@ -280,12 +284,33 @@ impl ManagedAuth {
 
         let sentinel = Sentinel::new(registry.secret_values());
 
+        // Durable audit log when configured; otherwise a bounded in-memory ring.
+        // A file-open failure falls back to in-memory rather than failing startup.
+        let audit: Arc<dyn AuditSink> = match std::env::var("AUDIT_LOG_PATH")
+            .ok()
+            .filter(|path| !path.trim().is_empty())
+        {
+            Some(path) => match FileAuditSink::open(&path) {
+                Ok(sink) => Arc::new(sink),
+                Err(err) => {
+                    warn!(
+                        error = %err,
+                        path = %path,
+                        "Audit file sink unavailable; using in-memory sink"
+                    );
+                    Arc::new(InMemoryAuditSink::new(DEFAULT_AUDIT_CAPACITY))
+                }
+            },
+            None => Arc::new(InMemoryAuditSink::new(DEFAULT_AUDIT_CAPACITY)),
+        };
+
         Self {
             registry,
             fusion,
             limiter,
             sentinel,
             store,
+            audit,
         }
     }
 
@@ -318,6 +343,38 @@ impl ManagedAuth {
             }
         }
     }
+
+    /// Authenticate a bearer and apply the per-tenant rate limit, recording any
+    /// denial to the audit sink (redacted). Returns the HTTP status the
+    /// middleware should surface when the request is rejected.
+    async fn authorize(
+        &self,
+        bearer: Option<&str>,
+        path: &str,
+    ) -> Result<TenantContext, StatusCode> {
+        let tenant = match bearer {
+            Some(bearer) => self.authenticate_bearer(bearer).await,
+            None => None,
+        };
+        let Some(tenant) = tenant else {
+            let path = self.sentinel.redact(path);
+            warn!(path = %path, "Managed request rejected: invalid or missing API key/JWT");
+            self.audit
+                .record(AuditEvent::new("managed_auth_denied", "anonymous", path));
+            return Err(StatusCode::UNAUTHORIZED);
+        };
+        if !self.limiter.check(&tenant.tenant_id) {
+            let tenant_id = self.sentinel.redact(&tenant.tenant_id);
+            warn!(tenant = %tenant_id, "Managed request rate-limited");
+            self.audit.record(AuditEvent::new(
+                "managed_rate_limited",
+                tenant_id,
+                "over budget",
+            ));
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        Ok(tenant)
+    }
 }
 
 /// Axum middleware enforcing managed-subscriber authentication + rate limiting.
@@ -334,27 +391,10 @@ pub async fn managed_auth_middleware(
         .and_then(|h| h.to_str().ok())
         .and_then(|h| h.strip_prefix("Bearer "))
         .map(str::to_string);
-    let tenant = match match bearer {
-        Some(ref b) => auth.authenticate_bearer(b).await,
-        None => None,
-    } {
-        Some(t) => t,
-        None => {
-            warn!(
-                path = %auth.sentinel.redact(req.uri().path()),
-                "Managed request rejected: invalid or missing API key/JWT"
-            );
-            return Err(StatusCode::UNAUTHORIZED);
-        }
+    let tenant = match auth.authorize(bearer.as_deref(), req.uri().path()).await {
+        Ok(tenant) => tenant,
+        Err(status) => return Err(status),
     };
-
-    if !auth.limiter.check(&tenant.tenant_id) {
-        warn!(
-            tenant = %auth.sentinel.redact(&tenant.tenant_id),
-            "Managed request rate-limited"
-        );
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
 
     let audit_event_id = uuid::Uuid::new_v4();
     let method = req.method().clone();
@@ -530,6 +570,42 @@ mod tests {
         assert!(!cleaned.contains("cxn_agent_secret_999"));
         assert!(cleaned.contains("[REDACTED]"));
         std::env::remove_var("MANAGED_API_KEYS");
+    }
+
+    /// Denials (missing/invalid bearer and rate limit) are recorded to the audit
+    /// sink, not just logged, so a security event survives the request.
+    #[tokio::test]
+    async fn managed_denials_are_audited() {
+        let _guard = ENV_MUTEX.lock().unwrap();
+        std::env::set_var("MANAGED_API_KEYS", "{}");
+        std::env::set_var("RATE_LIMIT_REQUESTS_PER_MINUTE", "1");
+        std::env::remove_var("RATE_LIMIT_BACKEND");
+        std::env::remove_var("AUDIT_LOG_PATH");
+
+        let sink = Arc::new(InMemoryAuditSink::new(16));
+        let mut auth = ManagedAuth::from_env_with_store("legacy-institutional-token", None);
+        auth.audit = sink.clone();
+
+        assert!(matches!(
+            auth.authorize(None, "/api/v1/agent/relay").await,
+            Err(StatusCode::UNAUTHORIZED)
+        ));
+        assert_eq!(sink.snapshot()[0].kind, "managed_auth_denied");
+
+        // Limit of 1: the first authorized call passes, the second is limited.
+        assert!(auth
+            .authorize(Some("legacy-institutional-token"), "/api/v1/agent/relay")
+            .await
+            .is_ok());
+        assert!(matches!(
+            auth.authorize(Some("legacy-institutional-token"), "/api/v1/agent/relay")
+                .await,
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        ));
+        assert_eq!(sink.snapshot().last().unwrap().kind, "managed_rate_limited");
+
+        std::env::remove_var("MANAGED_API_KEYS");
+        std::env::remove_var("RATE_LIMIT_REQUESTS_PER_MINUTE");
     }
 
     /// A webhook-minted key is stored only as a SHA-256 hash in the durable
