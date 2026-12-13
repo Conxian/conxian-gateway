@@ -321,3 +321,12 @@ public-surface closure work. Issues #976, #1196, #1394, #1395, #1396, #1397, #13
 Delivery: PR **#1403** (feature → dev) and backmerge PR **#1402** (main → staged).
 Inventory refreshed: `docs/openapi-route-inventory.json` now reports 41 published / 139 mounted;
 `scripts/openapi_route_inventory.py` parses the new registry macro family so `--check` stays green.
+
+## Update 2026-12-13 (latest pass)
+
+- **#1196 complete for generation:** `/openapi.json` is 100% registry-generated (`route_registry::extend_openapi`); drift test `openapi_paths_equal_registry_surface` asserts published paths == `registry_live_operations()` both ways. Onboarding/tenants and billing routes mount from the registry (`ONBOARDING_*_ROUTES`, `MANAGED_BILLING_ROUTES`); `HAND_WRITTEN_PUBLIC_PATHS` no longer exists. Inventory 41 published / 139 mounted; the rest are private by owner decision. Moved to `state:verification`.
+- **#713 closed:** onboarding surface implemented and registry-generated (17 onboarding tests).
+- **#976 shim merged (#1423):** `/.well-known/x402` now `deprecated` → `/.well-known/l402` canonical; the 402 body carries `canonical_code=l402_required`, `rail=l402`.
+- **#531 live feed:** `treasury::measured_inputs::{parse_feed_payload, fetch_measured_input}` fetch one observation over HTTP (engine-side, fail-closed), with 3 feed tests.
+- **#1396:** Redis atomic limiter + rotating bounded audit sink merged; shared Postgres ordering sink remains.
+- Open gateway issues: 33.
