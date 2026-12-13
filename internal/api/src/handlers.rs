@@ -1714,13 +1714,23 @@ pub async fn create_dlc_bond(
             Json(json!({"error": "bond_id is required"})),
         ));
     }
-    Err((
+    Err(dlc_bond_not_configured(&bond.bond_id))
+}
+
+/// Fail-closed response for the DLC bond endpoint.
+///
+/// The Stage 1 construction path (`dlc-runtime` feature) proves the contract
+/// flow but performs no wallet, funding, oracle-feed, or broadcast work, so a
+/// live bond is never orchestrated here. This stays 501 regardless of the
+/// feature so the endpoint cannot advertise capability it does not have.
+fn dlc_bond_not_configured(bond_id: &str) -> (StatusCode, Json<Value>) {
+    (
         StatusCode::NOT_IMPLEMENTED,
         Json(json!({
             "error": "DLC bond orchestration is not configured; no bond was created",
-            "bond_id": bond.bond_id
+            "bond_id": bond_id
         })),
-    ))
+    )
 }
 
 /// Request for `POST /api/v1/dlc/cet`: build a real adaptor-signature CET for a
@@ -3279,5 +3289,18 @@ mod musig2_signature_tests {
             .unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.0["error"].as_str().unwrap().contains("32 bytes"));
+    }
+}
+
+#[cfg(test)]
+mod dlc_bond_fail_closed_tests {
+    use super::*;
+
+    #[test]
+    fn dlc_bond_stays_501_when_no_orchestrator_is_configured() {
+        let (status, body) = dlc_bond_not_configured("bond-abc");
+        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(body.0["bond_id"], "bond-abc");
+        assert!(body.0["error"].as_str().unwrap().contains("not configured"));
     }
 }

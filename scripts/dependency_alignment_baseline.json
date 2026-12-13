@@ -423,6 +423,33 @@
       "reason": "crypto boundary; a parent crate pins this major",
       "removal": "remove when the parent upgrades to the default"
     },
+    "lightning": {
+      "allowed": [
+        "0.0.125",
+        "0.2.8"
+      ],
+      "default": "0.2.8",
+      "reason": "dlc 0.8.0 (pinned 8e6a75f) requires lightning 0.0.125; the lib-conxian-core SDK uses 0.2.8",
+      "removal": "remove 0.0.125 when rust-dlc tracks a lightning 0.2.x release"
+    },
+    "lightning-invoice": {
+      "allowed": [
+        "0.32.0",
+        "0.34.2"
+      ],
+      "default": "0.34.2",
+      "reason": "lightning 0.0.125 (dlc-runtime feature) pins 0.32.0; the enclave SDK uses 0.34.2",
+      "removal": "remove 0.32.0 with the dlc-runtime lightning upgrade"
+    },
+    "lightning-types": {
+      "allowed": [
+        "0.1.0",
+        "0.3.5"
+      ],
+      "default": "0.3.5",
+      "reason": "lightning 0.0.125 (dlc-runtime feature) pins 0.1.0; lightning 0.2.8 uses 0.3.5",
+      "removal": "remove 0.1.0 with the dlc-runtime lightning upgrade"
+    },
     "minreq": {
       "allowed": [
         "2.14.1",
