@@ -147,6 +147,44 @@ Lightning discovery document to L402. That document is shared with the
 stablecoin x402 v2 lane (`conxian_market#176`), so the rename needs a coordinated
 cross-repo change rather than a gateway-only edit.
 
+## Dependency alignment policy (org-wide)
+
+The default is the newest version that resolves all open issues, not the newest
+published version. A second major version is allowed only when a downstream
+crate forces it; the allowance names the owner and the removal condition.
+
+| Package | Default | Allowed boundary duplicates | Why | Removal condition |
+|---|---|---|---|---|
+| `secp256k1` | 0.33.1 | 0.29.100 | bitcoin 0.32 | bitcoin 0.33 stable + downstream support |
+| `secp256k1` | 0.33.1 | 0.30.0 | nostr / nwc 0.45 | nostr moves to 0.33 |
+| `secp256k1` | 0.33.1 | 0.31.1 | musig2 0.4.1 | musig2 moves to 0.33 |
+| `bitcoin` | 0.32.102 | none | 0.33 is beta-only | 0.33 stable + `bitcoincore-rpc` / `rgb-core` support |
+| `musig2` | 0.4.1 | none | latest | — |
+| `conxius-enclave-sdk` | 2.1.0 | none | latest signing plane | — |
+| `lib-conxian-core` | exact SHA after v0.3.3 | none | direct-source policy | bump when the gateway suite is green |
+
+The machine-readable source of truth is
+`scripts/dependency_alignment_baseline.json` (74 duplicate packages at
+2026-12-13). It records each duplicate's default, owner, and removal condition.
+CI fails on any new duplicate package, any new version of a known duplicate, or
+any crypto version outside the table above.
+
+Rules:
+
+1. New code imports the default. Do not add a direct crypto dependency when the
+   SDK already re-exports the primitive.
+2. Adapter modules own version boundaries (`secp256k1_sdk` in
+   `pkg/conxian-core`). Never pass a key, nonce, or signature type across a
+   version boundary; serialize and re-parse.
+3. `scripts/verify_dependency_alignment.py` runs in Rust CI. An unlisted
+   version fails the build; update the allowlist only with an owner and a
+   removal condition.
+4. Remove a boundary when its parent upgrades (musig2/nostr to 0.33; bitcoin to
+   0.33 stable). Do not adopt a beta to unify versions.
+5. Track the upstream blockers in `conxian-business#2304` and apply the same
+   table to gateway, nexus, market, platform, wallet, and SDK. The SDK is the
+   signing default; the gateway only adapts it.
+
 ## Signing plane alignment (2026-12-13)
 
 The SDK is the signing source of truth. `lib-conxian-core` re-exports
