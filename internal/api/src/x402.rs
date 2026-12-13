@@ -144,6 +144,13 @@ impl X402ParseError {
     }
 }
 
+/// The standard L402 challenge header value:
+/// `L402 macaroon="<base64url>", invoice="<bolt11>"`. One function so the wire
+/// shape is locked by a test and cannot drift from the L402 agent-spec.
+fn l402_challenge_header(macaroon: &str, invoice: &str) -> String {
+    format!("L402 macaroon=\"{macaroon}\", invoice=\"{invoice}\"")
+}
+
 pub async fn x402_filter(
     State(state): State<AppState>,
     req: Request,
@@ -158,6 +165,43 @@ pub async fn x402_filter(
     }
 
     let requires_payment = is_strictly_protected_path(path);
+
+    // Standard L402 credential: `Authorization: L402 <macaroon>:<preimage>`.
+    // Verified statelessly — signature, preimage against the committed payment
+    // hash, and the resource/expiry caveats. No server-side challenge record is
+    // consulted; the payment hash is claimed once to block replay. Only paid
+    // routes honour an L402 credential, so a stray header elsewhere is ignored.
+    if requires_payment {
+        if let Some((macaroon, preimage)) = req
+            .headers()
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(crate::l402::parse_authorization)
+        {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs())
+                .unwrap_or(0);
+            match crate::l402::verify_l402(crate::l402::root_key(), macaroon, preimage, path, now) {
+                Ok(payment_hash) => match state.lightning.claim_l402_payment(&payment_hash) {
+                    Ok(()) => {
+                        info!(
+                            path = %path,
+                            payment_hash = %payment_hash,
+                            "L402 credential verified (stateless)"
+                        );
+                        return Ok(next.run(req).await);
+                    }
+                    Err(e) => return Err(x402_settlement_error(path, &payment_hash, e)),
+                },
+                Err(e) => {
+                    warn!(path = %path, error = %e, "L402 credential rejected");
+                    return Err(l402_error_response(e));
+                }
+            }
+        }
+    }
+
     let challenge = read_challenge_header(req.headers());
 
     // No challenge supplied. A protected route gets a *server-issued* 402
@@ -196,14 +240,19 @@ pub async fn x402_filter(
                     if let Ok(value) = HeaderValue::from_str(&pr) {
                         headers.insert(HeaderName::from_static(PAYMENT_REQUIRED_HEADER), value);
                     }
-                    // L402 conformance (Lightning-native): also advertise the
-                    // server-issued invoice via `WWW-Authenticate: L402` so a
-                    // standard L402 client can pay without the custom body. The
-                    // opaque challenge id stands in for the macaroon.
-                    let l402 = format!(
-                        "L402 macaroon=\"{}\", invoice=\"{}\"",
-                        issued.challenge, issued.bolt11
-                    );
+                    // L402 conformance (Lightning-native): advertise the
+                    // server-issued invoice via `WWW-Authenticate: L402`. When
+                    // the invoice carries a real payment hash, mint a signed
+                    // macaroon bound to it so a standard L402 client can return
+                    // a stateless credential. The opaque challenge id remains a
+                    // fallback for simulated invoices, which have no hash.
+                    let macaroon = crate::l402::mint_for_invoice(
+                        &issued.payment_hash,
+                        &issued.resource,
+                        issued.expiry,
+                    )
+                    .unwrap_or_else(|| issued.challenge.clone());
+                    let l402 = l402_challenge_header(&macaroon, &issued.bolt11);
                     if let Ok(value) = HeaderValue::from_str(&l402) {
                         headers.insert(axum::http::header::WWW_AUTHENTICATE, value);
                     }
@@ -298,6 +347,30 @@ fn x402_settlement_error(
     (
         status,
         Json(json!({ "error": format!("{:?}", e), "code": code })),
+    )
+}
+
+/// Translate a stateless L402 verification failure into the HTTP response.
+/// Fail-closed: a malformed, tampered, unpaid, or expired credential never
+/// reaches the handler.
+fn l402_error_response(e: crate::l402::L402Error) -> (StatusCode, Json<Value>) {
+    use crate::l402::L402Error;
+    let (status, code) = match e {
+        L402Error::Expired { .. } => (StatusCode::PAYMENT_REQUIRED, "l402_expired"),
+        L402Error::PreimageMismatch | L402Error::InvalidPreimage => {
+            (StatusCode::PAYMENT_REQUIRED, "l402_invalid_preimage")
+        }
+        L402Error::InvalidSignature | L402Error::InvalidIdentifier(_) => {
+            (StatusCode::UNAUTHORIZED, "l402_invalid_macaroon")
+        }
+        L402Error::MissingCaveat(_) | L402Error::CaveatMismatch(_) => {
+            (StatusCode::PAYMENT_REQUIRED, "l402_caveat_unmet")
+        }
+        L402Error::Malformed(_) => (StatusCode::BAD_REQUEST, "l402_malformed"),
+    };
+    (
+        status,
+        Json(json!({ "error": e.to_string(), "code": code })),
     )
 }
 
@@ -579,6 +652,14 @@ mod tests {
         assert_eq!(v["challenge"], "challenge-id");
         assert_eq!(v["invoice"], "lnbc-invoice");
         assert_eq!(v["resource"], "/settle");
+    }
+
+    #[test]
+    fn l402_challenge_header_uses_standard_scheme() {
+        let header = l402_challenge_header("bWFj", "lnbc1abc");
+        assert_eq!(header, "L402 macaroon=\"bWFj\", invoice=\"lnbc1abc\"");
+        assert!(header.starts_with("L402 macaroon=\""));
+        assert!(header.contains(", invoice=\"lnbc1abc\""));
     }
 
     #[test]

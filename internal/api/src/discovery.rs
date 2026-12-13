@@ -131,328 +131,10 @@ fn openapi_document() -> Value {
                 }
             }
         },
-        "paths": {
-            "/api/v1/health": {
-                "get": {
-                    "operationId": "getHealth",
-                    "summary": "Liveness and identity probe",
-                    "security": [],
-                    "responses": {
-                        "200": {
-                            "description": "Gateway is up.",
-                            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } }
-                        }
-                    }
-                }
-            },
-            "/api/v1/billing/quote": {
-                "post": {
-                    "operationId": "billingQuote",
-                    "summary": "Price a subscription plan (USD target + sats quote)",
-                    "description": "Returns monthly_sats, monthly_usd_cents, fx_rate_usd_per_btc and quote_expires_at. Fails closed with 503 when BILLING_BTC_USD_REFERENCE is unset for USD-priced plans.",
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/BillingQuoteRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Quoted price." },
-                        "503": { "description": "USD reference not configured (fail-closed)." },
-                        "429": { "$ref": "#/components/responses/TooManyRequests" }
-                    }
-                }
-            },
-            "/api/v1/billing/subscribe": {
-                "post": {
-                    "operationId": "billingSubscribe",
-                    "summary": "Create a subscription checkout",
-                    "responses": {
-                        "200": { "description": "Checkout session." },
-                        "402": { "$ref": "#/components/responses/PaymentRequired" }
-                    }
-                }
-            },
-            "/api/v1/billing/verify": {
-                "post": {
-                    "operationId": "billingVerify",
-                    "summary": "Verify a billing webhook signature",
-                    "responses": { "200": { "description": "Verification result." } }
-                }
-            },
-            "/api/v1/billing/balance": {
-                "get": {
-                    "operationId": "billingBalance",
-                    "summary": "Read the caller's credit balance",
-                    "security": [{ "bearerAuth": [] }, { "managedKey": [] }],
-                    "responses": { "200": { "description": "Current balance." } }
-                }
-            },
-            "/api/v1/agent": {
-                "get": {
-                    "operationId": "agentRoot",
-                    "summary": "Managed-agent discovery root (the signup-advertised endpoint)",
-                    "description": "Discovery document for a signed-up tenant. Links the managed sub-resources. Requires a managed key or bearer token.",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": {
-                        "200": { "description": "Discovery document." },
-                        "401": { "description": "Missing or invalid key." }
-                    }
-                }
-            },
-            "/api/v1/agent/capabilities": {
-                "get": {
-                    "operationId": "agentCapabilities",
-                    "summary": "Diagnostic registration manifest",
-                    "description": "Returns the registered capability/adapter set. This is a diagnostic manifest; it does not assert health or production support.",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": { "200": { "description": "Capability manifest." } }
-                }
-            },
-            "/api/v1/agent/chains": {
-                "get": {
-                    "operationId": "agentChains",
-                    "summary": "List registered chain adapters",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": { "200": { "description": "Registered adapters." } }
-                }
-            },
-            "/api/v1/agent/settle": {
-                "post": {
-                    "operationId": "agentSettle",
-                    "summary": "Settle a job card (machine-to-machine)",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": {
-                        "200": { "description": "Settlement accepted." },
-                        "402": { "$ref": "#/components/responses/PaymentRequired" },
-                        "429": { "$ref": "#/components/responses/TooManyRequests" }
-                    }
-                }
-            },
-            "/api/v1/agent/verify": {
-                "post": {
-                    "operationId": "agentVerify",
-                    "summary": "Verify an attestation",
-                    "security": [{ "managedKey": [] }, { "bearerAuth": [] }],
-                    "responses": { "200": { "description": "Verification result." } }
-                }
-            },
-            "/api/v1/capabilities": {
-                "get": {
-                    "operationId": "capabilitiesManifest",
-                    "summary": "Versioned runtime capability manifest (public)",
-                    "description": "Registered capability/adapter set bound to the Core chain taxonomy version, with per-adapter operation classes (observe/route/prepare/delegated_execute/unavailable). Live health is observed where a chain RPC answers a bounded height probe (qualifies `observe` only); it never asserts production support.",
-                    "security": [],
-                    "responses": { "200": { "description": "Capability manifest." } }
-                }
-            },
-            "/api/v1/chains/list": {
-                "get": {
-                    "operationId": "chainsList",
-                    "summary": "List registered chain adapters (public)",
-                    "security": [],
-                    "responses": { "200": { "description": "Registered adapters." } }
-                }
-            },
-            "/api/v1/chains/rpc": {
-                "get": {
-                    "operationId": "chainsRpcCatalog",
-                    "summary": "Verified public RPC directory (public)",
-                    "description": "One entry per Core chain: a verified public mainnet endpoint, a testnet-only endpoint, or unavailable with a reason. Static; opens no connections and takes no custody.",
-                    "security": [],
-                    "responses": { "200": { "description": "RPC directory." } }
-                }
-            },
-            "/api/v1/onboard": {
-                "post": {
-                    "operationId": "onboardCreate",
-                    "summary": "Provision a tenant (idempotent, no-card evaluation lane)",
-                    "description": "Sequences entitlement, endpoint, key and activation behind one call. A repeat with the same idempotency key returns the existing receipt. Requires the onboarding bearer token.",
-                    "security": [ { "onboardingToken": [] } ],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OnboardRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Onboarding receipt (api_key present exactly once)." },
-                        "400": { "description": "Unknown tier or empty idempotency key." },
-                        "401": { "description": "Invalid onboarding token." },
-                        "503": { "description": "A durable step failed; the tenant is resumable." }
-                    }
-                }
-            },
-            "/api/v1/onboard/{tenant_id}": {
-                "get": {
-                    "operationId": "onboardStatus",
-                    "summary": "Current onboarding state and per-step detail",
-                    "security": [ { "onboardingToken": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Tenant record." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/signup": {
-                "post": {
-                    "operationId": "selfServeSignup",
-                    "summary": "Open self-service signup (no-card sandbox tenant)",
-                    "description": "Provisions a sandbox tenant and returns an API key with no operator involvement. Mounted only when SELF_SERVE_SIGNUP_ENABLED is set; bounded by SELF_SERVE_MAX_TENANTS (0 = uncapped). The tier is forced to sandbox; paid tiers require a verified payment. No authentication required.",
-                    "security": [],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OnboardRequest" } } }
-                    },
-                    "responses": {
-                        "200": { "description": "Onboarding receipt (api_key present exactly once)." },
-                        "400": { "description": "Empty idempotency key or malformed tenant_id." },
-                        "409": { "description": "Self-service lane at capacity, or the requested tenant_id is taken." },
-                        "503": { "description": "A durable step failed; the tenant is resumable." }
-                    }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}": {
-                "get": {
-                    "operationId": "tenantGet",
-                    "summary": "Read the tenant's own record",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Tenant record." }, "404": { "description": "Unknown tenant." } }
-                },
-                "delete": {
-                    "operationId": "tenantDelete",
-                    "summary": "Delete the account (terminal, erases the record)",
-                    "description": "Revokes any active key and removes the tenant record entirely. Self-service, gated by the tenant's own key. A second delete is a 404.",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "204": { "description": "Deleted." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/terminate": {
-                "post": {
-                    "operationId": "tenantTerminate",
-                    "summary": "Cancel/close the account (reversible; keeps the record)",
-                    "description": "Revokes the active key and marks the tenant terminated, but keeps the record. Self-service, gated by the tenant's own key.",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "204": { "description": "Terminated." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/purge": {
-                "delete": {
-                    "operationId": "tenantPurge",
-                    "summary": "Operator erasure of a tenant record",
-                    "description": "Revokes any active key and removes the record entirely. The operator-lane counterpart to the tenant-facing delete, reachable when the tenant can no longer authenticate. Requires the onboarding token. A second purge is a 404.",
-                    "security": [ { "onboardingToken": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "204": { "description": "Deleted." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/limits": {
-                "get": {
-                    "operationId": "tenantLimits",
-                    "summary": "Published, machine-readable limits for the tenant tier",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Quota, trial window and always-free allowance as data." }, "404": { "description": "Unknown tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/keys": {
-                "post": {
-                    "operationId": "tenantKeyRotate",
-                    "summary": "Rotate the tenant's active key (re-view/rotation, no show-once)",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "New key returned exactly once." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/keys/{key_id}": {
-                "delete": {
-                    "operationId": "tenantKeyRevoke",
-                    "summary": "Revoke the tenant's active key",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [
-                        { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } },
-                        { "name": "key_id", "in": "path", "required": true, "schema": { "type": "string" } }
-                    ],
-                    "responses": { "204": { "description": "Revoked." }, "404": { "description": "Key not active for tenant." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/deploy": {
-                "post": {
-                    "operationId": "tenantDeploy",
-                    "summary": "Resume/re-run provisioning (Trigger-Deploy-style single call)",
-                    "security": [ { "onboardingToken": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Receipt." } }
-                }
-            },
-            "/api/v1/tenants/{tenant_id}/usage": {
-                "get": {
-                    "operationId": "tenantUsage",
-                    "summary": "Quota for the current period",
-                    "security": [ { "managedKey": [] } ],
-                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
-                    "responses": { "200": { "description": "Usage/quota." } }
-                }
-            },
-            "/api/v1/health/live": {
-                "get": {
-                    "operationId": "healthLive",
-                    "summary": "Process liveness only",
-                    "security": [],
-                    "responses": { "200": { "description": "The process is running." } }
-                }
-            },
-            "/api/v1/health/ready": {
-                "get": {
-                    "operationId": "healthReady",
-                    "summary": "Dependency readiness; 503 when a required dependency is down",
-                    "security": [],
-                    "responses": {
-                        "200": { "description": "Every required dependency is ready." },
-                        "503": { "description": "At least one required dependency is down." }
-                    }
-                }
-            },
-            "/api/v1/billing/fee-report": {
-                "get": {
-                    "operationId": "feeReportGet",
-                    "summary": "Aggregated protocol-fee report",
-                    "security": [],
-                    "responses": { "200": { "description": "Aggregated fee records." } }
-                },
-                "post": {
-                    "operationId": "feeReportSubmit",
-                    "summary": "Submit a priced fee report after settlement",
-                    "security": [],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "type": "object" } } }
-                    },
-                    "responses": { "200": { "description": "Report accepted." } }
-                }
-            },
-            "/api/v1/version": {
-                "get": {
-                    "operationId": "getVersion",
-                    "summary": "Build identity (version, commit, built_at, dirty)",
-                    "security": [],
-                    "responses": { "200": { "description": "Build identity." } }
-                }
-            },
-            "/.well-known/api-catalog": {
-                "get": {
-                    "operationId": "apiCatalog",
-                    "summary": "RFC 9727 API catalog linkset",
-                    "security": [],
-                    "responses": { "200": { "description": "Linkset describing the gateway API." } }
-                }
-            },
-            "/.well-known/x402": {
-                "get": {
-                    "operationId": "x402Discovery",
-                    "summary": "x402 payment discovery for protected operations",
-                    "security": [],
-                    "responses": { "200": { "description": "Payable resources and price." } }
-                }
-            }
-        },
+        // `/api/v1/health*` and `/api/v1/chains/rpc` are generated from the
+        // shared route registry (`route_registry::PUBLIC_ROUTES`); they are not
+        // duplicated here.
+        "paths": {},
         // Config-gated groups are declared here rather than in `paths`. An
         // operation in `paths` is one this deployment serves; an operation here
         // is one it can serve once the named gate is satisfied. Publishing the
@@ -550,6 +232,40 @@ pub async fn get_x402_discovery() -> Json<Value> {
     }))
 }
 
+/// L402 (Lightning-native) payment-discovery document.
+///
+/// `GET /.well-known/l402` — describes the macaroon-bound challenge an agent
+/// receives on a paid route, how to return the preimage to authenticate, and
+/// the per-call price. The price is read from the canonical `x402` constants
+/// so the Lightning lane cannot drift from the advertised amount.
+pub async fn get_l402_discovery() -> Json<Value> {
+    Json(l402_discovery_document())
+}
+
+fn l402_discovery_document() -> Value {
+    json!({
+        "protocol": "L402",
+        "version": "1",
+        "description": "Lightning-native pay-per-call. The 402 response advertises a macaroon bound to the invoice payment hash; return the preimage to authenticate.",
+        "network": "lightning",
+        "price": {
+            "asset": crate::x402::X402_ASSET,
+            "per_call_satoshi": crate::x402::X402_PER_CALL_SATOSHI
+        },
+        "challenge": {
+            "header": "WWW-Authenticate",
+            "format": "L402 macaroon=\"<base64-macaroon>\", invoice=\"<bolt11>\""
+        },
+        "credential": {
+            "header": "Authorization",
+            "format": "L402 <base64-macaroon>:<hex-preimage>"
+        },
+        "macaroon": { "version": 2, "caveats": ["resource", "expiry"] },
+        "verification": "stateless: HMAC-signed macaroon bound to the invoice payment hash; sha256(preimage)==payment_hash; resource and expiry caveats enforced; payment hash is single-use",
+        "related": { "stablecoin_x402": "/.well-known/x402" }
+    })
+}
+
 /// RFC 9727 `api-catalog` linkset.
 ///
 /// `GET /.well-known/api-catalog` — `application/linkset+json`
@@ -588,6 +304,42 @@ pub async fn get_api_catalog() -> impl IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The document must publish exactly the registry's live operations —
+    /// nothing missing, nothing extra. This is the "CI check asserts the spec
+    /// operation count equals the router operation count" half of #1196 that
+    /// the business conformance script (which only catches published-but-404)
+    /// cannot do. The document is 100% registry-generated, so there is no
+    /// hand-written set to union in.
+    #[test]
+    fn openapi_paths_equal_registry_surface() {
+        use std::collections::BTreeSet;
+        let doc = openapi_document();
+
+        let mut actual: BTreeSet<(String, String)> = BTreeSet::new();
+        for (path, methods) in doc["paths"].as_object().expect("paths object") {
+            for method in methods.as_object().expect("method object").keys() {
+                actual.insert((method.clone(), path.clone()));
+            }
+        }
+
+        let live = crate::route_registry::registry_live_operations();
+        let expected: BTreeSet<(String, String)> = live.iter().cloned().collect();
+        // A route must be declared once: no duplicate (method, path) in the
+        // registry's published surface.
+        assert_eq!(
+            expected.len(),
+            live.len(),
+            "registry_live_operations contains duplicate (method, path) entries"
+        );
+
+        let missing: Vec<_> = expected.difference(&actual).collect();
+        let extra: Vec<_> = actual.difference(&expected).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "OpenAPI paths drifted from the registry surface.\nmissing (declared, not published): {missing:?}\nextra (published, not declared): {extra:?}"
+        );
+    }
 
     #[test]
     fn openapi_is_valid_and_lists_public_paths() {
@@ -649,7 +401,9 @@ mod tests {
         let registered = doc["x-conxian-registered"]["operations"]
             .as_array()
             .expect("registered operations");
-        assert_eq!(registered.len(), 5);
+        // 3 paystack (hand-declared) + ALEX/Bitflow swap + the tenant key
+        // rotation alias, all registered but not published.
+        assert_eq!(registered.len(), 6);
         // Every referenced schema resolves.
         let schemas = doc["components"]["schemas"].as_object().unwrap();
         assert!(schemas.contains_key("Health"));
@@ -745,5 +499,27 @@ mod tests {
         assert_eq!(doc, serde_json::json!(1000));
         assert_eq!(crate::x402::X402_ASSET, "sBTC");
         assert!(!crate::x402::X402_PROTECTED_SUFFIXES.is_empty());
+    }
+
+    #[test]
+    fn l402_discovery_document_is_truthful() {
+        let doc = l402_discovery_document();
+        assert_eq!(doc["protocol"], "L402");
+        assert_eq!(doc["credential"]["header"], "Authorization");
+        assert!(doc["credential"]["format"]
+            .as_str()
+            .expect("credential format")
+            .contains("L402"));
+        assert_eq!(doc["challenge"]["header"], "WWW-Authenticate");
+        assert!(doc["verification"]
+            .as_str()
+            .expect("verification")
+            .contains("preimage"));
+        // The advertised price and asset must be the canonical constants.
+        assert_eq!(doc["price"]["asset"], crate::x402::X402_ASSET);
+        assert_eq!(
+            doc["price"]["per_call_satoshi"],
+            serde_json::json!(crate::x402::X402_PER_CALL_SATOSHI)
+        );
     }
 }
