@@ -49,6 +49,11 @@ pub enum Availability {
 pub struct RouteSpec {
     pub method: HttpMethod,
     pub path: &'static str,
+    /// Overrides the path rendered into the OpenAPI document when the route is
+    /// not mounted under the `/api/v1` prefix (root-mounted routes such as
+    /// `/api/v1/version` and the `.well-known/*` documents). When `None`,
+    /// [`RouteSpec::openapi_path`] prepends `/api/v1`.
+    pub doc_path: Option<&'static str>,
     pub operation_id: &'static str,
     pub summary: &'static str,
     pub auth: AuthPlane,
@@ -65,7 +70,9 @@ pub struct RouteSpec {
 impl RouteSpec {
     /// Full public path used by the OpenAPI document.
     pub fn openapi_path(&self) -> String {
-        format!("/api/v1{}", self.path)
+        self.doc_path
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("/api/v1{}", self.path))
     }
 
     pub fn is_published(&self) -> bool {
@@ -109,6 +116,7 @@ macro_rules! route {
         pub const $name: RouteSpec = RouteSpec {
             method: HttpMethod::$variant,
             path: $path,
+            doc_path: None,
             operation_id: $op,
             summary: $summary,
             auth: $auth,
@@ -131,10 +139,34 @@ macro_rules! get_route_doc {
         pub const $name: RouteSpec = RouteSpec {
             method: HttpMethod::Get,
             path: $path,
+            doc_path: None,
             operation_id: $op,
             summary: $summary,
             auth: $auth,
             availability: $availability,
+            build: {
+                fn build() -> MethodRouter<AppState> {
+                    get($handler)
+                }
+                build
+            },
+            openapi: Some($openapi),
+        };
+    };
+}
+
+/// Like [`get_route_doc!`] but for root-mounted routes, where the OpenAPI path
+/// is the mount path itself rather than `/api/v1` + path.
+macro_rules! get_root_route_doc {
+    ($name:ident, $path:literal, $handler:path, $op:literal, $summary:literal, $openapi:path $(,)?) => {
+        pub const $name: RouteSpec = RouteSpec {
+            method: HttpMethod::Get,
+            path: $path,
+            doc_path: Some($path),
+            operation_id: $op,
+            summary: $summary,
+            auth: AuthPlane::Public,
+            availability: Availability::Live,
             build: {
                 fn build() -> MethodRouter<AppState> {
                     get($handler)
@@ -153,6 +185,7 @@ macro_rules! post_route_doc {
         pub const $name: RouteSpec = RouteSpec {
             method: HttpMethod::Post,
             path: $path,
+            doc_path: None,
             operation_id: $op,
             summary: $summary,
             auth: $auth,
@@ -725,6 +758,87 @@ pub const AGENT_SURFACE_ROUTES: &[RouteSpec] = &[
     BITFLOW_SWAP,
 ];
 
+// --- Root-mounted surface --------------------------------------------------
+//
+// Version and the `.well-known/*` discovery documents are mounted on the root
+// router, so their OpenAPI paths are the mount paths themselves rather than
+// `/api/v1` + path (`doc_path` carries the override).
+
+fn version_openapi() -> Value {
+    json!({
+        "operationId": "getVersion",
+        "summary": "Build identity (version, commit, built_at, dirty)",
+        "security": [],
+        "responses": { "200": { "description": "Build identity." } }
+    })
+}
+
+fn api_catalog_openapi() -> Value {
+    json!({
+        "operationId": "apiCatalog",
+        "summary": "RFC 9727 API catalog linkset",
+        "security": [],
+        "responses": { "200": { "description": "Linkset describing the gateway API." } }
+    })
+}
+
+fn x402_discovery_openapi() -> Value {
+    json!({
+        "operationId": "x402Discovery",
+        "summary": "x402 payment discovery for protected operations",
+        "security": [],
+        "responses": { "200": { "description": "Payable resources and price." } }
+    })
+}
+
+fn l402_discovery_openapi() -> Value {
+    json!({
+        "operationId": "l402Discovery",
+        "summary": "Lightning L402 discovery document",
+        "security": [],
+        "responses": { "200": { "description": "L402 challenge, credential and price." } }
+    })
+}
+
+get_root_route_doc!(
+    VERSION,
+    "/api/v1/version",
+    crate::handlers::get_version,
+    "getVersion",
+    "Build identity (version, commit, built_at, dirty)",
+    version_openapi,
+);
+
+get_root_route_doc!(
+    API_CATALOG,
+    "/.well-known/api-catalog",
+    crate::discovery::get_api_catalog,
+    "apiCatalog",
+    "RFC 9727 API catalog linkset",
+    api_catalog_openapi,
+);
+
+get_root_route_doc!(
+    X402_DISCOVERY,
+    "/.well-known/x402",
+    crate::discovery::get_x402_discovery,
+    "x402Discovery",
+    "x402 payment discovery for protected operations",
+    x402_discovery_openapi,
+);
+
+get_root_route_doc!(
+    L402_DISCOVERY,
+    "/.well-known/l402",
+    crate::discovery::get_l402_discovery,
+    "l402Discovery",
+    "Lightning L402 discovery document",
+    l402_discovery_openapi,
+);
+
+/// Root-mounted routes (version + `.well-known/*` discovery documents).
+pub const ROOT_ROUTES: &[RouteSpec] = &[VERSION, API_CATALOG, X402_DISCOVERY, L402_DISCOVERY];
+
 /// Mount every spec on a router. The caller keeps the group's auth layer.
 pub fn mount_all(mut router: Router<AppState>, specs: &[RouteSpec]) -> Router<AppState> {
     for spec in specs {
@@ -743,6 +857,7 @@ pub fn extend_openapi(doc: &mut Value) {
         .chain(PRIVATE_DOC_ROUTES.iter())
         .chain(PUBLIC_FEE_ROUTES.iter())
         .chain(AGENT_CORE_ROUTES.iter())
+        .chain(ROOT_ROUTES.iter())
     {
         match spec.availability {
             Availability::Live => {

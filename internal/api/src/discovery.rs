@@ -273,36 +273,13 @@ fn openapi_document() -> Value {
                     "responses": { "200": { "description": "Usage/quota." } }
                 }
             },
-            "/api/v1/version": {
+            "/api/v1/tenants/{tenant_id}/usage": {
                 "get": {
-                    "operationId": "getVersion",
-                    "summary": "Build identity (version, commit, built_at, dirty)",
-                    "security": [],
-                    "responses": { "200": { "description": "Build identity." } }
-                }
-            },
-            "/.well-known/api-catalog": {
-                "get": {
-                    "operationId": "apiCatalog",
-                    "summary": "RFC 9727 API catalog linkset",
-                    "security": [],
-                    "responses": { "200": { "description": "Linkset describing the gateway API." } }
-                }
-            },
-            "/.well-known/x402": {
-                "get": {
-                    "operationId": "x402Discovery",
-                    "summary": "x402 payment discovery for protected operations",
-                    "security": [],
-                    "responses": { "200": { "description": "Payable resources and price." } }
-                }
-            },
-            "/.well-known/l402": {
-                "get": {
-                    "operationId": "l402Discovery",
-                    "summary": "Lightning L402 discovery document",
-                    "security": [],
-                    "responses": { "200": { "description": "L402 challenge, credential and price." } }
+                    "operationId": "tenantUsage",
+                    "summary": "Quota for the current period",
+                    "security": [ { "managedKey": [] } ],
+                    "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
+                    "responses": { "200": { "description": "Usage/quota." } }
                 }
             }
         },
@@ -495,10 +472,6 @@ mod tests {
         ("delete", "/api/v1/tenants/{tenant_id}/keys/{key_id}"),
         ("post", "/api/v1/tenants/{tenant_id}/deploy"),
         ("get", "/api/v1/tenants/{tenant_id}/usage"),
-        ("get", "/api/v1/version"),
-        ("get", "/.well-known/api-catalog"),
-        ("get", "/.well-known/x402"),
-        ("get", "/.well-known/l402"),
     ];
 
     /// The document must publish exactly the registry's live operations plus
@@ -526,6 +499,7 @@ mod tests {
             .chain(crate::route_registry::PUBLIC_FEE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
+            .chain(crate::route_registry::ROOT_ROUTES.iter())
         {
             if spec.is_published() {
                 expected.insert((spec.method.as_str().to_string(), spec.openapi_path()));
@@ -543,6 +517,7 @@ mod tests {
             .chain(crate::route_registry::PUBLIC_FEE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
+            .chain(crate::route_registry::ROOT_ROUTES.iter())
         {
             if !spec.is_published() {
                 continue;

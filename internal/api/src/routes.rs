@@ -661,21 +661,12 @@ pub fn configure_routes(
     };
 
     Router::new()
-        .route("/api/v1/version", get(handlers::get_version))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::ROOT_ROUTES,
+        ))
         // Standards-based, unauthenticated API discovery (Gateway #711).
         .route("/openapi.json", get(crate::discovery::get_openapi))
-        .route(
-            "/.well-known/api-catalog",
-            get(crate::discovery::get_api_catalog),
-        )
-        .route(
-            "/.well-known/x402",
-            get(crate::discovery::get_x402_discovery),
-        )
-        .route(
-            "/.well-known/l402",
-            get(crate::discovery::get_l402_discovery),
-        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             latency_tracker,
