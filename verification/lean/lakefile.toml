@@ -1,0 +1,5 @@
+name = "metering"
+defaultTargets = ["Metering"]
+
+[[lean_lib]]
+name = "Metering"
