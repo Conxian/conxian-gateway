@@ -14,6 +14,9 @@ tracing.workspace = true
 uuid.workspace = true
 hex = "0.4.3"
 musig2 = { workspace = true }
+# The enclave SDK's MuSig2 session takes secp256k1 0.33 keys; the gateway's
+# workspace secp256k1 is 0.29 (bitcoin 0.32). Keep the SDK boundary explicit.
+secp256k1_sdk = { package = "secp256k1", version = "0.33.1", features = ["std"] }
 bitcoin = { workspace = true }
 lib-conxian-core = { workspace = true, features = ["sdk-blockchain", "sdk-signing"] }
 rusqlite = { workspace = true }

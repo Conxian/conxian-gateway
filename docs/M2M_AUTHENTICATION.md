@@ -69,6 +69,11 @@ attached to request extensions for downstream handlers.
   matching read scope.
 - **Every new route added to a bearer-auth router must have an explicit scope
   mapping and a route-coverage test.**
+- MuSig2 key and signature aggregation are `admin:secrets`
+  (`POST /api/v1/musig2/aggregate-keys`,
+  `POST /api/v1/musig2/aggregate-signatures`). Signature aggregation is
+  stateless, accepts only public nonces and partial signatures, and verifies
+  the final BIP-340 signature before returning it.
 
 Payment control (P16/P17) follows the same rule: `/payments/*` and
 `/collections/*` mutations require `write:settlement`, reads require

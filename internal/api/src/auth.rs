@@ -259,7 +259,9 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
             Some("write:governance")
         }
         ("POST", "/bounties/payouts/toggle") => Some("write:treasury"),
-        ("POST", "/musig2/aggregate-keys") => Some("admin:secrets"),
+        ("POST", "/musig2/aggregate-keys" | "/musig2/aggregate-signatures") => {
+            Some("admin:secrets")
+        }
         ("POST", "/a2p/otp" | "/a2p/verify") => Some("write:admin"),
         ("POST", "/billing/invoice/charge-cycle") => Some("write:settlement"),
 
@@ -442,6 +444,7 @@ mod tests {
             ("POST", "/api/v1/dlc/bond"),
             ("POST", "/api/v1/dlc/cet"),
             ("POST", "/api/v1/musig2/aggregate-keys"),
+            ("POST", "/api/v1/musig2/aggregate-signatures"),
             ("POST", "/api/v1/verify/worldcoin"),
             ("POST", "/api/v1/nwc/relay"),
             ("POST", "/api/v1/m2m/settle"),
