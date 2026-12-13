@@ -260,6 +260,45 @@ impl ObservationLog {
     }
 }
 
+/// The JSON body of a remote measured-input feed.
+#[derive(Debug, Deserialize)]
+struct FeedPayload {
+    value: u64,
+    unit: Unit,
+    observed_at: u64,
+    source: String,
+    #[serde(default)]
+    revision: Option<String>,
+}
+
+/// Parse a feed body into a measured input. A malformed body is an explicit
+/// source failure upstream, never a guessed value.
+pub fn parse_feed_payload(body: &str) -> Result<MeasuredInput<u64>, serde_json::Error> {
+    let payload: FeedPayload = serde_json::from_str(body)?;
+    Ok(MeasuredInput::observed(Observation::new(
+        payload.value,
+        payload.unit,
+        SourceRef {
+            name: payload.source,
+            revision: payload.revision,
+        },
+        payload.observed_at,
+    )))
+}
+
+/// Fetch one observation from an HTTP feed. Any transport, status, or parse
+/// error yields `Unusable{SourceFailed}` (fail closed). Network I/O lives here,
+/// in the engine, never in lib-conxian-core.
+pub fn fetch_measured_input(url: &str, timeout_secs: u64) -> MeasuredInput<u64> {
+    match minreq::get(url).with_timeout(timeout_secs).send() {
+        Ok(response) if (200..300).contains(&response.status_code) => match response.as_str() {
+            Ok(body) => parse_feed_payload(body).unwrap_or_else(|_| MeasuredInput::source_failed()),
+            Err(_) => MeasuredInput::source_failed(),
+        },
+        _ => MeasuredInput::source_failed(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -425,5 +464,42 @@ mod input_tests {
         });
         assert_eq!(log.len(), 1);
         assert_eq!(log.entries()[0].kind, InputKind::Cost);
+    }
+}
+
+#[cfg(test)]
+mod feed_tests {
+    use super::*;
+
+    #[test]
+    fn feed_payload_parses_observation() {
+        let body = r#"{"value":12,"unit":"sats_per_vbyte","observed_at":1000,"source":"mempool","revision":"abc"}"#;
+        match parse_feed_payload(body).expect("parse") {
+            MeasuredInput::Observed(o) => {
+                assert_eq!(o.value, 12);
+                assert_eq!(o.unit, Unit::SatsPerVbyte);
+                assert_eq!(o.source.name, "mempool");
+                assert_eq!(o.source.revision.as_deref(), Some("abc"));
+                assert_eq!(o.observed_at, 1_000);
+            }
+            other => panic!("expected observed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn feed_payload_rejects_malformed_or_unknown_unit() {
+        assert!(parse_feed_payload("not json").is_err());
+        assert!(
+            parse_feed_payload(r#"{"value":12,"unit":"bogus","observed_at":1,"source":"x"}"#)
+                .is_err()
+        );
+        assert!(parse_feed_payload(r#"{"value":12,"unit":"basis_points"}"#).is_err());
+    }
+
+    #[test]
+    fn fetch_failure_fails_closed() {
+        // Connection refused: a transport error must map to SourceFailed, never a value.
+        let input = fetch_measured_input("http://127.0.0.1:1/", 1);
+        assert_eq!(input, MeasuredInput::source_failed());
     }
 }
