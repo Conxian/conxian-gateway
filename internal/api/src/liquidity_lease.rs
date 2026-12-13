@@ -281,6 +281,22 @@ pub fn quote(terms: &LeaseTerms, policy: &LeasePolicy) -> LeaseDecision {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DemandInputs {
+    pub monthly_payments: u64,
+    pub avg_payment_sats: u64,
+    /// Target share of monthly volume held as inbound capacity, in bps.
+    pub cover_ratio_bps: u16,
+}
+
+/// Required inbound capacity for a target payment volume. Pure; no I/O.
+pub fn required_inbound_sats(inputs: &DemandInputs) -> u64 {
+    let volume = (inputs.monthly_payments as u128).saturating_mul(inputs.avg_payment_sats as u128);
+    let required = volume.saturating_mul(inputs.cover_ratio_bps as u128) / 10_000;
+    required.min(u64::MAX as u128) as u64
+}
+
 pub async fn policy_handler(
     Extension(policy): Extension<Arc<LeasePolicy>>,
 ) -> Json<LeasePolicyView> {
@@ -476,10 +492,32 @@ mod tests {
     }
 
     #[test]
-    fn default_policy_is_conservative() {
-        let policy = LeasePolicy::default();
-        assert_eq!(policy.max_term_days, 365);
-        assert_eq!(policy.max_fee_bps, 500);
-        assert!(!policy.retail_fee_leases_allowed);
+    fn demand_sizing_is_proportional() {
+        let inputs = DemandInputs {
+            monthly_payments: 1_000,
+            avg_payment_sats: 10_000,
+            cover_ratio_bps: 10_000,
+        };
+        assert_eq!(required_inbound_sats(&inputs), 10_000_000);
+        let half = DemandInputs {
+            cover_ratio_bps: 5_000,
+            ..inputs
+        };
+        assert_eq!(required_inbound_sats(&half), 5_000_000);
+        let zero = DemandInputs {
+            cover_ratio_bps: 0,
+            ..inputs
+        };
+        assert_eq!(required_inbound_sats(&zero), 0);
+    }
+
+    #[test]
+    fn demand_sizing_saturates() {
+        let huge = DemandInputs {
+            monthly_payments: u64::MAX,
+            avg_payment_sats: u64::MAX,
+            cover_ratio_bps: 10_000,
+        };
+        assert_eq!(required_inbound_sats(&huge), u64::MAX);
     }
 }

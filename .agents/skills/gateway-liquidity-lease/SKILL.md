@@ -22,10 +22,11 @@ Governing decision: RFC-042R (`BOS-DEC-2026-12-09-RFC042`, `conxian-business#268
   - `POST /api/v1/liquidity/lease/quote` — scope `read:settlement`; non-mutating; `200` accepted, `422` rejected.
 - `LIQUIDITY_LEASE_POLICY_JSON` overrides the conservative default: max term 365 days, capacity 1,000,000–500,000,000 sats, fee ≤ 500 bps, retail fee leases rejected, no jurisdiction allowlist.
 - `internal/api/src/liquidity.rs` remains the read-only balance/rebalance surface; it never moves funds.
+- `required_inbound_sats(DemandInputs)` sizes a lease against monthly payment volume; pure and saturating.
 
 ## Tests
 
-`cargo test -p conxian_api --lib liquidity_lease` (15 tests) and `cargo test -p conxian_api --lib auth` (scope coverage). Clippy must stay clean.
+`cargo test -p conxian_api --lib liquidity_lease` (16 tests) and `cargo test -p conxian_api --lib auth` (scope coverage). Clippy must stay clean.
 
 ## When adding a lease rail
 
