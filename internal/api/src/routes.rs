@@ -9,7 +9,7 @@ use crate::{admin, camt, handlers, shadow_observation, x402::x402_filter};
 use axum::{
     extract::DefaultBodyLimit,
     middleware,
-    routing::{delete, get, post},
+    routing::{get, post},
     Router,
 };
 use std::time::Instant;
@@ -165,21 +165,18 @@ pub fn configure_routes(
     // per-tenant rate limiting + Sentinel secret filtering).
     let managed_auth = ManagedAuth::from_env_with_store(&api_token, mor_store.clone());
 
+    // `/health*` (liveness/readiness) and the static public RPC directory are
+    // mounted from the shared registry, so the router and the OpenAPI document
+    // are generated from one declaration and cannot drift.
     let public_routes = Router::new()
-        // `/health` stays the liveness target; `/health/ready` reports each
-        // declared dependency and answers 503 when a required one is down.
-        .route("/health", get(handlers::get_health))
-        .route("/health/live", get(handlers::get_health_live))
-        .route("/health/ready", get(handlers::get_health_ready))
-        // Static, verified public RPC directory aligned with the Core chain
-        // taxonomy. Read-only; no connection is opened and no secret is read.
-        .route("/chains/rpc", get(crate::rpc_catalog::list_rpc_catalog))
-        .route(
-            "/billing/subscribe",
-            post(crate::billing::subscribe_handler),
-        )
-        .route("/billing/verify", post(crate::billing::verify_handler))
-        .route("/billing/quote", post(crate::billing::quote_handler))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PUBLIC_ROUTES,
+        ))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PUBLIC_BILLING_ROUTES,
+        ))
         // Card checkout: returns a Paystack hosted-checkout URL stamped with the
         // tenant. The price is server-side; the request names only a tenant and
         // an email. 503 when the rail has no plan and no amount.
@@ -211,15 +208,13 @@ pub fn configure_routes(
             "/billing/payfast/claim",
             post(crate::payfast::claim_handler),
         )
-        .route("/billing/balance", get(crate::billing::balance_handler))
         // Protocol-fee meter (#974): the market SDK posts a priced fee report
         // here after each settlement; the GET returns the gateway's own
         // aggregated report. Read-only accounting — no value moves.
-        .route(
-            "/billing/fee-report",
-            post(crate::protocol_fee::submit_fee_report_handler)
-                .get(crate::protocol_fee::get_fee_report_handler),
-        )
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PUBLIC_FEE_ROUTES,
+        ))
         .with_state(state.clone());
 
     let token_for_admin = api_token.clone();
@@ -246,7 +241,6 @@ pub fn configure_routes(
         .with_state(state.clone());
 
     let private_routes = Router::new()
-        .route("/capabilities", get(crate::capabilities::get_capabilities))
         // Installable/upgradeable module discovery and live rail health.
         .route("/modules", get(crate::modules::list_modules))
         .route("/modules/{name}", get(crate::modules::get_module))
@@ -340,7 +334,6 @@ pub fn configure_routes(
         .route("/pos/sync", post(handlers::sync_offline_receipts))
         .route("/handoff/status", get(handlers::get_handoff_status))
         .route("/handoff/update", post(handlers::update_handoff_state))
-        .route("/chains/list", get(handlers::list_supported_chains))
         .route("/chains/{chain}/height", get(handlers::get_chain_height))
         .route("/chains/{chain}/prepare", post(handlers::prepare_chain_tx))
         .route("/chains/{chain}/verify", post(handlers::verify_state_proof))
@@ -360,7 +353,11 @@ pub fn configure_routes(
             "/canton/state/translate",
             post(handlers::translate_canton_state),
         )
-        .route("/ccip/route", post(handlers::route_ccip_message));
+        .route("/ccip/route", post(handlers::route_ccip_message))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PRIVATE_DOC_ROUTES,
+        ));
     let private_routes = private_routes
         .layer(middleware::from_fn_with_state(state.clone(), x402_filter))
         .layer(middleware::from_fn(move |req, next| {
@@ -506,25 +503,27 @@ pub fn configure_routes(
     // https://api.conxian-labs.com/v1/agent in production. Multi-tenant keys or
     // Fusion JWTs are accepted; legacy institutional bearer tokens remain valid.
     let managed_routes = Router::new()
-        // Bare discovery root: the path the signup flow advertises. Must resolve
-        // for a freshly signed-up tenant (gateway#2315).
-        .route("/agent", get(crate::capabilities::get_agent_root))
-        .route(
-            "/agent/capabilities",
-            get(crate::capabilities::get_capabilities),
-        )
-        .route("/agent/settle", post(handlers::settle_job_card))
-        // Proposal-only settlement and self-service account/key rotation are
-        // mounted from the shared registry below, so the router and the
-        // discovery document cannot drift.
-        .route("/agent/verify", post(handlers::verify_attestation))
-        .route("/agent/chains", get(handlers::list_supported_chains))
+        // Core agent operations (discovery root, capabilities, chains, settle,
+        // verify) are mounted from the shared registry below, so the router and
+        // the discovery document cannot drift.
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::AGENT_CORE_ROUTES,
+        ))
         // Metered customer operations moved off the admin router so a `cxn_agent_*`
         // key can use them (gateway#1133). Same paths -> metering unchanged; both
         // are mounted from the shared registry below.
         .merge(crate::route_registry::mount_all(
             Router::new(),
             crate::route_registry::MANAGED_AGENT_ROUTES,
+        ))
+        // Tenant credit balance. Authenticated and scoped to the caller's own
+        // tenant via `TenantContext` (previously published as authenticated but
+        // mounted unauthenticated — cross-tenant read). Mounted from the shared
+        // registry so the router and the discovery document cannot drift.
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::MANAGED_BILLING_ROUTES,
         ))
         .layer(middleware::from_fn_with_state(
             managed_auth.clone(),
@@ -558,61 +557,29 @@ pub fn configure_routes(
     // onboarding token are configured (fail closed).
     let onboarding_routes = match onboarding_api_from_env(mor_store.clone()) {
         Some(api) => {
-            let operator_routes = Router::new()
-                .route("/onboard", post(crate::onboarding::post_onboard))
-                .route("/onboard/{tenant_id}", get(crate::onboarding::get_onboard))
-                .route(
-                    "/tenants/{tenant_id}/deploy",
-                    post(crate::onboarding::post_deploy),
-                )
-                .route(
-                    "/tenants/{tenant_id}/purge",
-                    delete(crate::onboarding::purge_tenant),
-                )
-                .with_state(api.clone());
-            let tenant_routes = Router::new()
-                .route(
-                    "/tenants/{tenant_id}/limits",
-                    get(crate::onboarding::get_limits),
-                )
-                .route(
-                    "/tenants/{tenant_id}/usage",
-                    get(crate::onboarding::get_usage),
-                )
-                .route(
-                    "/tenants/{tenant_id}",
-                    get(crate::onboarding::get_tenant).delete(crate::onboarding::delete_tenant),
-                )
-                .route(
-                    "/tenants/{tenant_id}/terminate",
-                    post(crate::onboarding::terminate_tenant),
-                )
-                .route(
-                    "/tenants/{tenant_id}/keys",
-                    post(crate::onboarding::rotate_key),
-                )
-                // Explicit path for the destructive operation: `/keys` reads as
-                // additive, and this endpoint revokes the caller's active key.
-                .route(
-                    "/tenants/{tenant_id}/keys/rotate",
-                    post(crate::onboarding::rotate_key),
-                )
-                .route(
-                    "/tenants/{tenant_id}/keys/{key_id}",
-                    delete(crate::onboarding::revoke_key),
-                )
-                .layer(middleware::from_fn_with_state(
-                    managed_auth.clone(),
-                    managed_auth_middleware,
-                ))
-                .with_state(api.clone());
+            let operator_routes = crate::route_registry::mount_all(
+                Router::new(),
+                crate::route_registry::ONBOARDING_OPERATOR_ROUTES,
+            )
+            .with_state(api.clone());
+            let tenant_routes = crate::route_registry::mount_all(
+                Router::new(),
+                crate::route_registry::ONBOARDING_TENANT_ROUTES,
+            )
+            .layer(middleware::from_fn_with_state(
+                managed_auth.clone(),
+                managed_auth_middleware,
+            ))
+            .with_state(api.clone());
             // Open, no-token self-service signup. Mounted only when explicitly
             // enabled so the lane is off by default and cannot be opened by
             // accident. The global tenant cap is enforced inside the handler.
             let self_serve_routes = if api.self_serve_enabled {
-                Router::new()
-                    .route("/signup", post(crate::onboarding::post_signup))
-                    .with_state(api)
+                crate::route_registry::mount_all(
+                    Router::new(),
+                    crate::route_registry::ONBOARDING_SELF_SERVE_ROUTES,
+                )
+                .with_state(api)
             } else {
                 Router::new()
             };
@@ -666,17 +633,12 @@ pub fn configure_routes(
     };
 
     Router::new()
-        .route("/api/v1/version", get(handlers::get_version))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::ROOT_ROUTES,
+        ))
         // Standards-based, unauthenticated API discovery (Gateway #711).
         .route("/openapi.json", get(crate::discovery::get_openapi))
-        .route(
-            "/.well-known/api-catalog",
-            get(crate::discovery::get_api_catalog),
-        )
-        .route(
-            "/.well-known/x402",
-            get(crate::discovery::get_x402_discovery),
-        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             latency_tracker,

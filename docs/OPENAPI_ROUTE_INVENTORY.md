@@ -4,10 +4,29 @@
 document. It writes `docs/openapi-route-inventory.json`. `--check` fails when the inventory is
 stale or when a published path/method is not mounted.
 
-This is the first slice of `conxian-gateway#1196`. It measures the gap; it does **not** close
-the issue and does not generate the document.
+This closed the public-surface portion of `conxian-gateway#1196`: `/openapi.json` is now
+generated from the router registry (`internal/api/src/route_registry.rs`), and the inventory
+parses the registry macros directly. The remaining unpublished rows are the private
+institutional surface, which stays out of the public document by design.
 
-## Current state (2026-12-09)
+## Current state (2026-12-13)
+
+| Measure | Count |
+|---|---|
+| Mounted operations (router + registry) | 139 |
+| Published operations (`/openapi.json`) | 41 |
+| Published paths | 39 |
+| Gated operations (`x-conxian-gated`) | 13 |
+| Registered but not live (`x-conxian-registered`) | 6 |
+| Mounted but not published | 80 |
+| Published but not mounted | 0 |
+
+The document `paths` object starts empty in `discovery.rs` and is filled entirely from the
+registry, so "published but not mounted" cannot occur for the registry surface. The 80
+unpublished rows are the private/bearer institutional surface plus the webhook/device/
+contribution routers that stay out of the public document (see Boundary).
+
+### Historical (2026-12-09, first slice)
 
 | Measure | Count |
 |---|---|
@@ -25,13 +44,12 @@ entry. Live agent operations, including the metered NWC relay and machine RWA ve
 published; execution-disabled swaps and the card rail are declared in `x-conxian-registered`;
 payment control is declared in `x-conxian-gated` behind `PAYMENT_CONTROL_ENABLED`.
 
-The 77 remaining unpublished operations are listed in `docs/openapi-route-inventory.json`,
-grouped by router (`private_routes`, `managed_routes`, `admin_routes`, `root`, and the
-remaining public/agent surface).
+The 80 unpublished operations are listed in `docs/openapi-route-inventory.json`, grouped by
+router (`private_routes`, `admin_routes`, `managed_routes`, webhook/device/contribution).
 
 ## Boundary
 
-The 77 unpublished rows are intentionally **not** published in `/openapi.json`. The owner
+The 80 unpublished rows are intentionally **not** published in `/openapi.json`. The owner
 decided the private institutional surface stays in private repositories for now; its private
 inventory is `conxian-business/docs/api/PRIVATE_GATEWAY_SURFACE_2026_12_09.md`. The public
 document stops at the public/agent surface. This inventory still measures the full router so
@@ -39,7 +57,7 @@ drift remains visible.
 
 ## Private draft
 
-The 77 unpublished rows have a private draft in
+The 80 unpublished rows have a private draft in
 `conxian-business/docs/api/private-gateway-openapi.json`. As of 2026-12-09 it carries 142
 component schemas: 60 typed operations and 17 raw XML/EDI operations, with no typed-reference or
 placeholder operations. Static schema conformance, 12 positive/negative schema journeys and 21
@@ -51,10 +69,13 @@ run, a paid x402 journey and partner acceptance are still missing, so every oper
 
 ## Next step
 
-Migrate the remaining **public** operations into the same registry. Do not add the 77 private
-rows to the public document; they stay in the private inventory. Keep the `--check` guard and
-the `x-conxian-gated` / `x-conxian-registered` distinction so a mounted route is never
-advertised as a live promise by accident.
+The public/agent surface is now registry-generated. Remaining work is qualification, not
+publication: keep the private rows in the private inventory, and update
+`scripts/openapi_route_inventory.py` alongside any new registry macro so `--check` keeps
+passing (it now parses the `get_route_doc!`/`post_route_doc!`/`get_root_route_doc!`/
+`get_for_doc!`/`post_for_doc!`/`delete_for_doc!` family). Keep the `x-conxian-gated` /
+`x-conxian-registered` distinction so a mounted route is never advertised as a live promise by
+accident.
 
 ## Commands
 

@@ -34,10 +34,12 @@ METHOD_RE = re.compile(
 DECLARED_RE = re.compile(
     r'"method":\s*"(get|post|put|patch|delete|head|options)"\s*,\s*"path":\s*"([^"]+)"'
 )
-REGISTRY_RE = re.compile(
-    r'(get_route|post_route)!\(\s*\w+,\s*"([^"]+)".*?Availability::(Live|Registered)',
-    re.DOTALL,
+REGISTRY_MACRO_RE = re.compile(
+    r"\b(get_route|post_route|get_route_doc|post_route_doc|get_root_route_doc"
+    r"|get_for_doc|post_for_doc|delete_for_doc)!\s*\("
 )
+REGISTRY_AVAIL_RE = re.compile(r"Availability::(Live|Registered)")
+REGISTRY_PATH_RE = re.compile(r'"([^"]+)"')
 PREFIXES = ("/admin/v1", "/api/v1")
 
 
@@ -109,19 +111,49 @@ def declared_operations(
     }
 
 
+def _macro_bodies(source: str):
+    """Yield (macro name, argument text) for each registry macro invocation,
+    balanced over nested parentheses so `Registered("...")` is handled."""
+    for match in REGISTRY_MACRO_RE.finditer(source):
+        depth = 1
+        index = match.end()
+        while index < len(source) and depth:
+            char = source[index]
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+            index += 1
+        yield match.group(1), source[match.end() : index - 1]
+
+
 def registry_operations() -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
-    """Routes declared in the shared registry, split by availability."""
+    """Routes declared in the shared registry, split by availability.
+
+    Parses every registry macro form (get_route!/post_route! and the
+    get_route_doc!/post_route_doc!/get_root_route_doc!/get_for_doc!/
+    post_for_doc!/delete_for_doc! family). The first string literal is the mount
+    path; a missing Availability token means the root macro's default (Live).
+    """
     if not REGISTRY_PATH.exists():
         return set(), set()
-    published = set()
-    registered = set()
-    for verb, path, availability in REGISTRY_RE.findall(REGISTRY_PATH.read_text()):
-        method = "get" if verb == "get_route" else "post"
-        key = (relative(path), method)
-        if availability == "Live":
-            published.add(key)
+    source = REGISTRY_PATH.read_text()
+    published: set[tuple[str, str]] = set()
+    registered: set[tuple[str, str]] = set()
+    for verb, body in _macro_bodies(source):
+        path_match = REGISTRY_PATH_RE.search(body)
+        if not path_match:
+            continue
+        if verb.startswith("post"):
+            method = "post"
+        elif verb.startswith("delete"):
+            method = "delete"
         else:
-            registered.add(key)
+            method = "get"
+        avail = REGISTRY_AVAIL_RE.search(body)
+        availability = avail.group(1) if avail else "Live"
+        key = (relative(path_match.group(1)), method)
+        (published if availability == "Live" else registered).add(key)
     return published, registered
 
 
