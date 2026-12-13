@@ -13,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::{
     extract::{Request, State},
@@ -276,7 +276,7 @@ impl ManagedAuth {
             .ok()
             .and_then(|v| v.trim().parse::<u32>().ok())
             .unwrap_or(DEFAULT_RATE_LIMIT_PER_MINUTE);
-        let limiter = RateLimiter::new(limit, Duration::from_secs(60));
+        let limiter = RateLimiter::from_env(limit);
 
         let sentinel = Sentinel::new(registry.secret_values());
 
