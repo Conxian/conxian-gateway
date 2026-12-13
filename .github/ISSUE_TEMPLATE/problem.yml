@@ -1,0 +1,53 @@
+name: "Problem"
+description: "Record a recurring or root-cause investigation behind one or more incidents."
+title: "[problem] <symptom> — <root-cause hypothesis>"
+labels:
+  - "type:problem"
+  - "state:intake"
+  - "evidence:required"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when the cause is not yet known or the same failure recurs.
+
+        Public-safe by default: no secrets, customer data, contracts, payment
+        records or exploit detail. A security vulnerability belongs in the private
+        route in [`SECURITY.md`](https://github.com/Conxian/conxian-gateway/blob/main/SECURITY.md), not a public issue.
+  - type: dropdown
+    id: service
+    attributes:
+      label: Affected service
+      options:
+        - "gateway-api — Public API, billing, routing and x402 surface"
+        - "gateway-cli — Installer and operator CLI (`conxian-cli`)"
+        - "other / unknown"
+    validations:
+      required: true
+  - type: textarea
+    id: symptoms
+    attributes:
+      label: Symptoms and related incidents
+      description: Link every incident issue this problem explains.
+    validations:
+      required: true
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: Current hypothesis and what would falsify it
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence gathered so far
+      description: Logs, traces, reproduction steps, measurements. Public-safe only.
+    validations:
+      required: true
+  - type: textarea
+    id: exit
+    attributes:
+      label: Exit criteria
+      description: What proves the cause is removed, not just masked.
+    validations:
+      required: true

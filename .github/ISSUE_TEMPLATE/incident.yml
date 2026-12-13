@@ -1,0 +1,74 @@
+name: "Incident"
+description: "Declare or report an unplanned interruption or degradation of a Conxian Gateway service."
+title: "[incident] <service> <symptom> — <SEVn>"
+labels:
+  - "type:incident"
+  - "state:intake"
+  - "evidence:required"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for a live service incident.
+
+        Public-safe by default: no secrets, customer data, contracts, payment
+        records or exploit detail. A security vulnerability belongs in the private
+        route in [`SECURITY.md`](https://github.com/Conxian/conxian-gateway/blob/main/SECURITY.md), not a public issue.
+  - type: dropdown
+    id: service
+    attributes:
+      label: Affected service
+      options:
+        - "gateway-api — Public API, billing, routing and x402 surface"
+        - "gateway-cli — Installer and operator CLI (`conxian-cli`)"
+        - "other / unknown"
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - "SEV1 — total loss of a critical service"
+        - "SEV2 — major degradation"
+        - "SEV3 — partial or single-path degradation"
+        - "SEV4 — minor, no user impact"
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behaviour and first signal
+      description: What failed, when, and which probe or alert fired first.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and blast radius
+      description: Affected users, services, chains or funds. State if unknown.
+    validations:
+      required: true
+  - type: input
+    id: evidence
+    attributes:
+      label: Evidence link
+      description: Run ID, dashboard, log query or probe output. Public-safe only.
+    validations:
+      required: true
+  - type: dropdown
+    id: privacy
+    attributes:
+      label: Privacy class
+      options:
+        - "public-safe"
+        - "restricted — reference only, details held privately"
+    validations:
+      required: true
+  - type: textarea
+    id: mitigation
+    attributes:
+      label: Mitigation and rollback
+      description: What stops the harm now, and which runbook step or workflow is used.
+    validations:
+      required: true

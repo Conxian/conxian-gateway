@@ -1,0 +1,47 @@
+name: "Service request"
+description: "Request access, an environment, data or a standard operational action."
+title: "[request] <what you need>"
+labels:
+  - "type:service-request"
+  - "state:intake"
+  - "evidence:required"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for a routine request, not a defect or a change.
+
+        Never paste secrets, keys or credentials into this form. Reference the
+        secret by name and use the approved vault route.
+  - type: dropdown
+    id: request
+    attributes:
+      label: Request type
+      options:
+        - "access — repository, runner, environment"
+        - "environment — new or changed deployment target"
+        - "data — export, report or evidence extract"
+        - "operational action — restart, rotate, resync"
+    validations:
+      required: true
+  - type: textarea
+    id: need
+    attributes:
+      label: What is needed and why
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How completion is verified
+    validations:
+      required: true
+  - type: dropdown
+    id: privacy
+    attributes:
+      label: Privacy class
+      options:
+        - "public-safe"
+        - "restricted — reference only"
+    validations:
+      required: true

@@ -1,0 +1,45 @@
+name: "Improvement"
+description: "Record a measurable improvement to a service, control or workflow."
+title: "[improvement] <area> <expected gain>"
+labels:
+  - "type:improvement"
+  - "state:intake"
+  - "evidence:required"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for deliberate improvement, not a defect.
+
+        Public-safe by default: no secrets, customer data, contracts, payment
+        records or exploit detail. A security vulnerability belongs in the private
+        route in [`SECURITY.md`](https://github.com/Conxian/conxian-gateway/blob/main/SECURITY.md), not a public issue.
+  - type: dropdown
+    id: service
+    attributes:
+      label: Affected service
+      options:
+        - "gateway-api — Public API, billing, routing and x402 surface"
+        - "gateway-cli — Installer and operator CLI (`conxian-cli`)"
+        - "other / unknown"
+    validations:
+      required: true
+  - type: textarea
+    id: baseline
+    attributes:
+      label: Current baseline
+      description: The measurement before the change, with its source.
+    validations:
+      required: true
+  - type: textarea
+    id: target
+    attributes:
+      label: Target and measurement definition
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: How the result will be verified
+    validations:
+      required: true
