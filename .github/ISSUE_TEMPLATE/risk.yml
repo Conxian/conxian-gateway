@@ -1,0 +1,57 @@
+name: "Risk"
+description: "Record an accepted, mitigated or open risk with an owner and review date."
+title: "[risk] <risk> — <rating>"
+labels:
+  - "type:risk"
+  - "state:intake"
+  - "evidence:required"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for a risk that is not itself an incident or a change.
+
+        Public-safe by default: no secrets, customer data, contracts, payment
+        records or exploit detail. A security vulnerability belongs in the private
+        route in [`SECURITY.md`](https://github.com/Conxian/conxian-gateway/blob/main/SECURITY.md), not a public issue.
+  - type: dropdown
+    id: service
+    attributes:
+      label: Affected service
+      options:
+        - "gateway-api — Public API, billing, routing and x402 surface"
+        - "gateway-cli — Installer and operator CLI (`conxian-cli`)"
+        - "other / unknown"
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Risk statement
+      description: Cause, event and consequence in one sentence.
+    validations:
+      required: true
+  - type: dropdown
+    id: rating
+    attributes:
+      label: Rating
+      options:
+        - "high"
+        - "medium"
+        - "low"
+    validations:
+      required: true
+  - type: textarea
+    id: treatment
+    attributes:
+      label: Treatment
+      description: Mitigate, transfer, avoid or accept — and who accepts it.
+    validations:
+      required: true
+  - type: input
+    id: review
+    attributes:
+      label: Review date
+      placeholder: "YYYY-MM-DD"
+    validations:
+      required: true
