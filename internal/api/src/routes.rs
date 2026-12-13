@@ -58,12 +58,18 @@ pub(crate) fn mor_key_store_from_env() -> Option<std::sync::Arc<dyn KeyStore>> {
 /// and an error otherwise so a half-provisioned schema fails closed rather than
 /// serving webhook/onboarding traffic against missing tables.
 pub async fn init_managed_store() -> Result<(), String> {
+    let audit_shared = crate::audit::shared_backend_requested();
     let database_url = match std::env::var("MOR_WEBHOOK_DATABASE_URL")
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
     {
         Some(url) => url,
+        None if audit_shared => {
+            return Err("AUDIT_BACKEND requests the shared Postgres audit sink but \
+                 MOR_WEBHOOK_DATABASE_URL is not configured"
+                .into())
+        }
         None => return Ok(()),
     };
     let pool = sqlx::postgres::PgPoolOptions::new()
@@ -72,6 +78,19 @@ pub async fn init_managed_store() -> Result<(), String> {
         .await
         .map_err(|e| format!("connect managed store: {e}"))?;
     crate::mor_webhook_store::run_migrations(&pool).await?;
+    if audit_shared {
+        let capacity = std::env::var("AUDIT_SINK_CAPACITY")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(1024);
+        let retention_days = std::env::var("AUDIT_RETENTION_DAYS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(90);
+        crate::audit::set_global_audit_sink(std::sync::Arc::new(
+            crate::audit::PostgresAuditSink::new(pool.clone(), capacity, retention_days),
+        ));
+    }
     crate::metered_usage_store::set_global(Some(std::sync::Arc::new(
         crate::metered_usage_store::MeteredUsageStore::new(pool.clone()),
     )));
