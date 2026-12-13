@@ -471,6 +471,108 @@ post_route_doc!(
 /// router.
 pub const PUBLIC_BILLING_ROUTES: &[RouteSpec] = &[BILLING_QUOTE, BILLING_SUBSCRIBE, BILLING_VERIFY];
 
+// --- Bearer private doc surface -------------------------------------------
+
+fn capabilities_openapi() -> Value {
+    json!({
+        "operationId": "capabilitiesManifest",
+        "summary": "Versioned runtime capability manifest",
+        "description": "Registered capability/adapter set bound to the Core chain taxonomy version, with per-adapter operation classes (observe/route/prepare/delegated_execute/unavailable). Live health is observed where a chain RPC answers a bounded height probe (qualifies `observe` only); it never asserts production support. Mounted on the bearer-authenticated router.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+            "200": { "description": "Capability manifest." },
+            "401": { "description": "Missing or invalid bearer token." }
+        }
+    })
+}
+
+fn chains_list_openapi() -> Value {
+    json!({
+        "operationId": "chainsList",
+        "summary": "List registered chain adapters",
+        "description": "Mounted on the bearer-authenticated router.",
+        "security": [{ "bearerAuth": [] }],
+        "responses": {
+            "200": { "description": "Registered adapters." },
+            "401": { "description": "Missing or invalid bearer token." }
+        }
+    })
+}
+
+get_route_doc!(
+    CAPABILITIES,
+    "/capabilities",
+    crate::capabilities::get_capabilities,
+    "capabilitiesManifest",
+    "Versioned runtime capability manifest",
+    AuthPlane::Bearer,
+    Availability::Live,
+    capabilities_openapi,
+);
+
+get_route_doc!(
+    CHAINS_LIST,
+    "/chains/list",
+    crate::handlers::list_supported_chains,
+    "chainsList",
+    "List registered chain adapters",
+    AuthPlane::Bearer,
+    Availability::Live,
+    chains_list_openapi,
+);
+
+/// Bearer-authenticated diagnostic operations on the private router.
+pub const PRIVATE_DOC_ROUTES: &[RouteSpec] = &[CAPABILITIES, CHAINS_LIST];
+
+// --- Public fee meter surface ---------------------------------------------
+
+fn fee_report_get_openapi() -> Value {
+    json!({
+        "operationId": "feeReportGet",
+        "summary": "Aggregated protocol-fee report",
+        "security": [],
+        "responses": { "200": { "description": "Aggregated fee records." } }
+    })
+}
+
+fn fee_report_post_openapi() -> Value {
+    json!({
+        "operationId": "feeReportSubmit",
+        "summary": "Submit a priced fee report after settlement",
+        "security": [],
+        "requestBody": {
+            "required": true,
+            "content": { "application/json": { "schema": { "type": "object" } } }
+        },
+        "responses": { "200": { "description": "Report accepted." } }
+    })
+}
+
+get_route_doc!(
+    FEE_REPORT_GET,
+    "/billing/fee-report",
+    crate::protocol_fee::get_fee_report_handler,
+    "feeReportGet",
+    "Aggregated protocol-fee report",
+    AuthPlane::Public,
+    Availability::Live,
+    fee_report_get_openapi,
+);
+
+post_route_doc!(
+    FEE_REPORT_POST,
+    "/billing/fee-report",
+    crate::protocol_fee::submit_fee_report_handler,
+    "feeReportSubmit",
+    "Submit a priced fee report after settlement",
+    AuthPlane::Public,
+    Availability::Live,
+    fee_report_post_openapi,
+);
+
+/// Public protocol-fee meter (GET aggregates, POST accepts a report).
+pub const PUBLIC_FEE_ROUTES: &[RouteSpec] = &[FEE_REPORT_GET, FEE_REPORT_POST];
+
 // --- Agent core (managed) surface -----------------------------------------
 
 fn agent_root_openapi() -> Value {
@@ -638,6 +740,8 @@ pub fn extend_openapi(doc: &mut Value) {
         .iter()
         .chain(PUBLIC_ROUTES.iter())
         .chain(PUBLIC_BILLING_ROUTES.iter())
+        .chain(PRIVATE_DOC_ROUTES.iter())
+        .chain(PUBLIC_FEE_ROUTES.iter())
         .chain(AGENT_CORE_ROUTES.iter())
     {
         match spec.availability {

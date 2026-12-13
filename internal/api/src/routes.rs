@@ -211,11 +211,10 @@ pub fn configure_routes(
         // Protocol-fee meter (#974): the market SDK posts a priced fee report
         // here after each settlement; the GET returns the gateway's own
         // aggregated report. Read-only accounting — no value moves.
-        .route(
-            "/billing/fee-report",
-            post(crate::protocol_fee::submit_fee_report_handler)
-                .get(crate::protocol_fee::get_fee_report_handler),
-        )
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PUBLIC_FEE_ROUTES,
+        ))
         .with_state(state.clone());
 
     let token_for_admin = api_token.clone();
@@ -242,7 +241,6 @@ pub fn configure_routes(
         .with_state(state.clone());
 
     let private_routes = Router::new()
-        .route("/capabilities", get(crate::capabilities::get_capabilities))
         // Installable/upgradeable module discovery and live rail health.
         .route("/modules", get(crate::modules::list_modules))
         .route("/modules/{name}", get(crate::modules::get_module))
@@ -336,7 +334,6 @@ pub fn configure_routes(
         .route("/pos/sync", post(handlers::sync_offline_receipts))
         .route("/handoff/status", get(handlers::get_handoff_status))
         .route("/handoff/update", post(handlers::update_handoff_state))
-        .route("/chains/list", get(handlers::list_supported_chains))
         .route("/chains/{chain}/height", get(handlers::get_chain_height))
         .route("/chains/{chain}/prepare", post(handlers::prepare_chain_tx))
         .route("/chains/{chain}/verify", post(handlers::verify_state_proof))
@@ -356,7 +353,11 @@ pub fn configure_routes(
             "/canton/state/translate",
             post(handlers::translate_canton_state),
         )
-        .route("/ccip/route", post(handlers::route_ccip_message));
+        .route("/ccip/route", post(handlers::route_ccip_message))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PRIVATE_DOC_ROUTES,
+        ));
     let private_routes = private_routes
         .layer(middleware::from_fn_with_state(state.clone(), x402_filter))
         .layer(middleware::from_fn(move |req, next| {

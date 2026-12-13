@@ -143,30 +143,6 @@ fn openapi_document() -> Value {
                     "responses": { "200": { "description": "Current balance." } }
                 }
             },
-            "/api/v1/capabilities": {
-                "get": {
-                    "operationId": "capabilitiesManifest",
-                    "summary": "Versioned runtime capability manifest",
-                    "description": "Registered capability/adapter set bound to the Core chain taxonomy version, with per-adapter operation classes (observe/route/prepare/delegated_execute/unavailable). Live health is observed where a chain RPC answers a bounded height probe (qualifies `observe` only); it never asserts production support. Mounted on the bearer-authenticated router.",
-                    "security": [{ "bearerAuth": [] }],
-                    "responses": {
-                        "200": { "description": "Capability manifest." },
-                        "401": { "description": "Missing or invalid bearer token." }
-                    }
-                }
-            },
-            "/api/v1/chains/list": {
-                "get": {
-                    "operationId": "chainsList",
-                    "summary": "List registered chain adapters",
-                    "description": "Mounted on the bearer-authenticated router.",
-                    "security": [{ "bearerAuth": [] }],
-                    "responses": {
-                        "200": { "description": "Registered adapters." },
-                        "401": { "description": "Missing or invalid bearer token." }
-                    }
-                }
-            },
             "/api/v1/onboard": {
                 "post": {
                     "operationId": "onboardCreate",
@@ -295,24 +271,6 @@ fn openapi_document() -> Value {
                     "security": [ { "managedKey": [] } ],
                     "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": { "description": "Usage/quota." } }
-                }
-            },
-            "/api/v1/billing/fee-report": {
-                "get": {
-                    "operationId": "feeReportGet",
-                    "summary": "Aggregated protocol-fee report",
-                    "security": [],
-                    "responses": { "200": { "description": "Aggregated fee records." } }
-                },
-                "post": {
-                    "operationId": "feeReportSubmit",
-                    "summary": "Submit a priced fee report after settlement",
-                    "security": [],
-                    "requestBody": {
-                        "required": true,
-                        "content": { "application/json": { "schema": { "type": "object" } } }
-                    },
-                    "responses": { "200": { "description": "Report accepted." } }
                 }
             },
             "/api/v1/version": {
@@ -525,8 +483,6 @@ mod tests {
     /// is caught in CI.
     const HAND_WRITTEN_PUBLIC_PATHS: &[(&str, &str)] = &[
         ("get", "/api/v1/billing/balance"),
-        ("get", "/api/v1/capabilities"),
-        ("get", "/api/v1/chains/list"),
         ("post", "/api/v1/onboard"),
         ("get", "/api/v1/onboard/{tenant_id}"),
         ("post", "/api/v1/signup"),
@@ -539,8 +495,6 @@ mod tests {
         ("delete", "/api/v1/tenants/{tenant_id}/keys/{key_id}"),
         ("post", "/api/v1/tenants/{tenant_id}/deploy"),
         ("get", "/api/v1/tenants/{tenant_id}/usage"),
-        ("get", "/api/v1/billing/fee-report"),
-        ("post", "/api/v1/billing/fee-report"),
         ("get", "/api/v1/version"),
         ("get", "/.well-known/api-catalog"),
         ("get", "/.well-known/x402"),
@@ -568,6 +522,8 @@ mod tests {
         for spec in crate::route_registry::PUBLIC_ROUTES
             .iter()
             .chain(crate::route_registry::PUBLIC_BILLING_ROUTES.iter())
+            .chain(crate::route_registry::PRIVATE_DOC_ROUTES.iter())
+            .chain(crate::route_registry::PUBLIC_FEE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
         {
@@ -583,6 +539,8 @@ mod tests {
         for spec in crate::route_registry::PUBLIC_ROUTES
             .iter()
             .chain(crate::route_registry::PUBLIC_BILLING_ROUTES.iter())
+            .chain(crate::route_registry::PRIVATE_DOC_ROUTES.iter())
+            .chain(crate::route_registry::PUBLIC_FEE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_CORE_ROUTES.iter())
             .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
         {
