@@ -10,9 +10,17 @@
 //! receipts. Those structures are rejected here by construction, not by
 //! convention.
 
-use axum::{extract::Extension, http::StatusCode, response::IntoResponse, Json};
+use async_trait::async_trait;
+use axum::{
+    extract::Extension,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Mounts the read-only lease policy and quote routes when truthy.
 pub const LIQUIDITY_LEASE_ENABLED_ENV: &str = "LIQUIDITY_LEASE_ENABLED";
@@ -20,6 +28,12 @@ pub const LIQUIDITY_LEASE_ENABLED_ENV: &str = "LIQUIDITY_LEASE_ENABLED";
 pub const LIQUIDITY_LEASE_POLICY_JSON_ENV: &str = "LIQUIDITY_LEASE_POLICY_JSON";
 /// Governing decision record for this surface.
 pub const DECISION_REFERENCE: &str = "RFC-042R (BOS-DEC-2026-12-09-RFC042)";
+/// Optional quote-only market endpoint (Lightning Pool / Amboss Magma or an
+/// equivalent venue). Unset means no market quote is requested.
+pub const LIQUIDITY_LEASE_MARKET_URL_ENV: &str = "LIQUIDITY_LEASE_MARKET_URL";
+/// Bearer token for the market endpoint. It is read from the environment and
+/// never logged. A URL without a token fails closed.
+pub const LIQUIDITY_LEASE_MARKET_TOKEN_ENV: &str = "LIQUIDITY_LEASE_MARKET_TOKEN";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -297,6 +311,140 @@ pub fn required_inbound_sats(inputs: &DemandInputs) -> u64 {
     required.min(u64::MAX as u128) as u64
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuoteResponse {
+    pub decision: LeaseDecision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market_quote: Option<MarketQuote>,
+}
+
+/// A quote-only view of an external liquidity venue. The gateway never sends
+/// keys, opens a channel, or moves funds on the strength of this quote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketQuote {
+    pub venue: String,
+    pub capacity_sats: u64,
+    pub fee_sats: u64,
+    pub term_days: u32,
+    pub expires_at_unix: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarketError {
+    Unavailable,
+    Timeout,
+    BadResponse,
+}
+
+/// Quote-only market adapter. Implementations must be read-only: no keys, no
+/// channel opening, no fund movement, no persistence.
+#[async_trait]
+pub trait LeaseMarket: Send + Sync {
+    async fn quote(&self, terms: &LeaseTerms) -> Result<Option<MarketQuote>, MarketError>;
+}
+
+pub struct HttpLeaseMarket {
+    client: reqwest::Client,
+    url: String,
+    token: Option<String>,
+}
+
+impl HttpLeaseMarket {
+    pub fn new(url: String, token: Option<String>) -> Self {
+        Self::with_timeout(url, token, Duration::from_secs(2))
+    }
+
+    pub fn with_timeout(url: String, token: Option<String>, timeout: Duration) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self { client, url, token }
+    }
+}
+
+#[async_trait]
+impl LeaseMarket for HttpLeaseMarket {
+    async fn quote(&self, terms: &LeaseTerms) -> Result<Option<MarketQuote>, MarketError> {
+        let Some(token) = self.token.as_deref() else {
+            tracing::warn!(
+                "{LIQUIDITY_LEASE_MARKET_URL_ENV} is set without \
+                 {LIQUIDITY_LEASE_MARKET_TOKEN_ENV}; failing closed"
+            );
+            return Err(MarketError::Unavailable);
+        };
+        let response = self
+            .client
+            .post(&self.url)
+            .bearer_auth(token)
+            .json(terms)
+            .send()
+            .await
+            .map_err(|error| {
+                if error.is_timeout() {
+                    MarketError::Timeout
+                } else {
+                    MarketError::Unavailable
+                }
+            })?;
+        match response.status() {
+            status if status.is_success() => {}
+            reqwest::StatusCode::TOO_MANY_REQUESTS => return Err(MarketError::Unavailable),
+            _ => return Err(MarketError::BadResponse),
+        }
+        let quote = response
+            .json::<MarketQuote>()
+            .await
+            .map_err(|_| MarketError::BadResponse)?;
+        Ok(Some(quote))
+    }
+}
+
+/// Test and local-only market. It returns a fixed quote or a fixed error.
+pub struct InMemoryMarket {
+    pub quote: Option<MarketQuote>,
+    pub error: Option<MarketError>,
+}
+
+#[async_trait]
+impl LeaseMarket for InMemoryMarket {
+    async fn quote(&self, _terms: &LeaseTerms) -> Result<Option<MarketQuote>, MarketError> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.quote.clone()),
+        }
+    }
+}
+
+/// Builds the market adapter from `LIQUIDITY_LEASE_MARKET_URL`. A URL without a
+/// token is still constructed; the adapter fails closed when called.
+pub fn market_from_env() -> Option<Arc<dyn LeaseMarket>> {
+    let url = std::env::var(LIQUIDITY_LEASE_MARKET_URL_ENV).ok()?;
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let token = std::env::var(LIQUIDITY_LEASE_MARKET_TOKEN_ENV).ok();
+    Some(Arc::new(HttpLeaseMarket::new(url.to_string(), token)))
+}
+
+fn validate_market_quote(terms: &LeaseTerms, quote: &MarketQuote) -> Result<(), &'static str> {
+    if quote.venue.trim().is_empty() {
+        return Err("empty_venue");
+    }
+    if quote.capacity_sats != terms.capacity_sats {
+        return Err("capacity_mismatch");
+    }
+    if quote.term_days != terms.term_days {
+        return Err("term_mismatch");
+    }
+    if quote.fee_sats > terms.fee_sats {
+        return Err("fee_exceeds_max");
+    }
+    Ok(())
+}
+
 pub async fn policy_handler(
     Extension(policy): Extension<Arc<LeasePolicy>>,
 ) -> Json<LeasePolicyView> {
@@ -305,14 +453,71 @@ pub async fn policy_handler(
 
 pub async fn quote_handler(
     Extension(policy): Extension<Arc<LeasePolicy>>,
+    Extension(market): Extension<Option<Arc<dyn LeaseMarket>>>,
     Json(terms): Json<LeaseTerms>,
-) -> impl IntoResponse {
+) -> Response {
     let decision = quote(&terms, &policy);
-    let status = match &decision {
-        LeaseDecision::Accepted { .. } => StatusCode::OK,
-        LeaseDecision::Rejected { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+    if matches!(&decision, LeaseDecision::Rejected { .. }) {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(QuoteResponse {
+                decision,
+                market_quote: None,
+            }),
+        )
+            .into_response();
+    }
+
+    let market_quote = match market {
+        None => None,
+        Some(market) => match market.quote(&terms).await {
+            Ok(quote) => {
+                if let Some(quote) = quote.as_ref() {
+                    if let Err(detail) = validate_market_quote(&terms, quote) {
+                        return (
+                            StatusCode::BAD_GATEWAY,
+                            Json(json!({
+                                "error": "lease_market_invalid_quote",
+                                "detail": detail,
+                            })),
+                        )
+                            .into_response();
+                    }
+                }
+                quote
+            }
+            Err(MarketError::Timeout) => {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    Json(json!({ "error": "lease_market_timeout" })),
+                )
+                    .into_response()
+            }
+            Err(MarketError::Unavailable) => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({ "error": "lease_market_unavailable" })),
+                )
+                    .into_response()
+            }
+            Err(MarketError::BadResponse) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({ "error": "lease_market_bad_response" })),
+                )
+                    .into_response()
+            }
+        },
     };
-    (status, Json(decision))
+
+    (
+        StatusCode::OK,
+        Json(QuoteResponse {
+            decision,
+            market_quote,
+        }),
+    )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -519,5 +724,208 @@ mod tests {
             cover_ratio_bps: 10_000,
         };
         assert_eq!(required_inbound_sats(&huge), u64::MAX);
+    }
+
+    use axum::body::{to_bytes, Body};
+    use axum::http::Request;
+    use axum::routing::post;
+    use axum::Router;
+    use tower::ServiceExt;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn app(policy: LeasePolicy, market: Option<Arc<dyn LeaseMarket>>) -> Router {
+        Router::new()
+            .route("/quote", post(quote_handler))
+            .layer(Extension(Arc::new(policy)))
+            .layer(Extension(market))
+    }
+
+    async fn post_quote(app: Router, terms: &LeaseTerms) -> (StatusCode, serde_json::Value) {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/quote")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::to_vec(terms).expect("serialize terms"),
+            ))
+            .expect("build request");
+        let response = app.oneshot(request).await.expect("call handler");
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("read body");
+        let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+        (status, body)
+    }
+
+    fn market_quote(terms: &LeaseTerms) -> MarketQuote {
+        MarketQuote {
+            venue: "magma".to_string(),
+            capacity_sats: terms.capacity_sats,
+            fee_sats: terms.fee_sats,
+            term_days: terms.term_days,
+            expires_at_unix: 1_800_000_000,
+        }
+    }
+
+    #[tokio::test]
+    async fn market_quote_is_attached_when_accepted() {
+        let terms = professional_terms();
+        let market = InMemoryMarket {
+            quote: Some(market_quote(&terms)),
+            error: None,
+        };
+        let (status, body) =
+            post_quote(app(LeasePolicy::default(), Some(Arc::new(market))), &terms).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["decision"]["decision"].as_str(), Some("accepted"));
+        assert_eq!(body["market_quote"]["venue"].as_str(), Some("magma"));
+    }
+
+    #[tokio::test]
+    async fn market_unavailable_fails_closed() {
+        let terms = professional_terms();
+        let market = InMemoryMarket {
+            quote: None,
+            error: Some(MarketError::Unavailable),
+        };
+        let (status, body) =
+            post_quote(app(LeasePolicy::default(), Some(Arc::new(market))), &terms).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["error"].as_str(), Some("lease_market_unavailable"));
+    }
+
+    #[tokio::test]
+    async fn market_timeout_fails_closed() {
+        let terms = professional_terms();
+        let market = InMemoryMarket {
+            quote: None,
+            error: Some(MarketError::Timeout),
+        };
+        let (status, body) =
+            post_quote(app(LeasePolicy::default(), Some(Arc::new(market))), &terms).await;
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(body["error"].as_str(), Some("lease_market_timeout"));
+    }
+
+    #[tokio::test]
+    async fn market_quote_above_buyer_max_is_rejected() {
+        let terms = professional_terms();
+        let mut quote = market_quote(&terms);
+        quote.fee_sats = terms.fee_sats + 1;
+        let market = InMemoryMarket {
+            quote: Some(quote),
+            error: None,
+        };
+        let (status, body) =
+            post_quote(app(LeasePolicy::default(), Some(Arc::new(market))), &terms).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(body["error"].as_str(), Some("lease_market_invalid_quote"));
+        assert_eq!(body["detail"].as_str(), Some("fee_exceeds_max"));
+    }
+
+    #[tokio::test]
+    async fn rejected_terms_do_not_call_the_market() {
+        let mut terms = professional_terms();
+        terms.counterparty = CounterpartyClass::Retail;
+        let market = InMemoryMarket {
+            quote: None,
+            error: Some(MarketError::Unavailable),
+        };
+        let (status, body) =
+            post_quote(app(LeasePolicy::default(), Some(Arc::new(market))), &terms).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["decision"]["decision"].as_str(), Some("rejected"));
+        assert!(body["market_quote"].is_null());
+    }
+
+    #[tokio::test]
+    async fn http_market_accepts_quote() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/quote"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "venue": "magma",
+                "capacity_sats": 10_000_000u64,
+                "fee_sats": 50_000u64,
+                "term_days": 90u32,
+                "expires_at_unix": 1_800_000_000u64
+            })))
+            .mount(&server)
+            .await;
+
+        let market =
+            HttpLeaseMarket::new(format!("{}/quote", server.uri()), Some("token".to_string()));
+        let quote = market
+            .quote(&professional_terms())
+            .await
+            .expect("quote")
+            .expect("some quote");
+        assert_eq!(quote.venue, "magma");
+        assert_eq!(quote.fee_sats, 50_000);
+    }
+
+    #[tokio::test]
+    async fn http_market_maps_server_error_to_bad_response() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/quote"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+
+        let market =
+            HttpLeaseMarket::new(format!("{}/quote", server.uri()), Some("token".to_string()));
+        assert_eq!(
+            market.quote(&professional_terms()).await.unwrap_err(),
+            MarketError::BadResponse
+        );
+    }
+
+    #[tokio::test]
+    async fn http_market_maps_rate_limit_to_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/quote"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&server)
+            .await;
+
+        let market =
+            HttpLeaseMarket::new(format!("{}/quote", server.uri()), Some("token".to_string()));
+        assert_eq!(
+            market.quote(&professional_terms()).await.unwrap_err(),
+            MarketError::Unavailable
+        );
+    }
+
+    #[tokio::test]
+    async fn http_market_maps_timeout() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/quote"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(1_500)))
+            .mount(&server)
+            .await;
+
+        let market = HttpLeaseMarket::with_timeout(
+            format!("{}/quote", server.uri()),
+            Some("token".to_string()),
+            Duration::from_millis(200),
+        );
+        assert_eq!(
+            market.quote(&professional_terms()).await.unwrap_err(),
+            MarketError::Timeout
+        );
+    }
+
+    #[tokio::test]
+    async fn http_market_without_token_fails_closed() {
+        let market = HttpLeaseMarket::new("http://127.0.0.1:9/quote".to_string(), None);
+        assert_eq!(
+            market.quote(&professional_terms()).await.unwrap_err(),
+            MarketError::Unavailable
+        );
     }
 }
