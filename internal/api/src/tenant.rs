@@ -576,14 +576,21 @@ mod tests {
     /// sink, not just logged, so a security event survives the request.
     #[tokio::test]
     async fn managed_denials_are_audited() {
-        let _guard = ENV_MUTEX.lock().unwrap();
-        std::env::set_var("MANAGED_API_KEYS", "{}");
-        std::env::set_var("RATE_LIMIT_REQUESTS_PER_MINUTE", "1");
-        std::env::remove_var("RATE_LIMIT_BACKEND");
-        std::env::remove_var("AUDIT_LOG_PATH");
-
         let sink = Arc::new(InMemoryAuditSink::new(16));
-        let mut auth = ManagedAuth::from_env_with_store("legacy-institutional-token", None);
+        // Build the auth state under the env lock, then release it before any
+        // await: the state captures env at construction, and a std MutexGuard
+        // must not be held across an await point.
+        let mut auth = {
+            let _guard = ENV_MUTEX.lock().unwrap();
+            std::env::set_var("MANAGED_API_KEYS", "{}");
+            std::env::set_var("RATE_LIMIT_REQUESTS_PER_MINUTE", "1");
+            std::env::remove_var("RATE_LIMIT_BACKEND");
+            std::env::remove_var("AUDIT_LOG_PATH");
+            let auth = ManagedAuth::from_env_with_store("legacy-institutional-token", None);
+            std::env::remove_var("MANAGED_API_KEYS");
+            std::env::remove_var("RATE_LIMIT_REQUESTS_PER_MINUTE");
+            auth
+        };
         auth.audit = sink.clone();
 
         assert!(matches!(
@@ -603,9 +610,6 @@ mod tests {
             Err(StatusCode::TOO_MANY_REQUESTS)
         ));
         assert_eq!(sink.snapshot().last().unwrap().kind, "managed_rate_limited");
-
-        std::env::remove_var("MANAGED_API_KEYS");
-        std::env::remove_var("RATE_LIMIT_REQUESTS_PER_MINUTE");
     }
 
     /// A webhook-minted key is stored only as a SHA-256 hash in the durable
