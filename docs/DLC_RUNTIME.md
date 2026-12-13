@@ -42,6 +42,12 @@ dependencies are in the graph, so the default build is unchanged.
 **Removal condition:** drop `vendor/lightning` and the patch when `rust-dlc`
 tracks a `lightning` release that builds on Rust >= 1.90.
 
+`scripts/dependency_alignment_baseline.json` records the three duplicate
+packages this pin introduces (`lightning` 0.0.125, `lightning-invoice` 0.32.0,
+`lightning-types` 0.1.0) with the same removal condition. The default build
+still resolves `lightning` 0.2.8 for `lib-conxian-core`; the patch only
+satisfies the exact `0.0.125` requirement from `dlc`.
+
 ## Commands
 
 ```sh
