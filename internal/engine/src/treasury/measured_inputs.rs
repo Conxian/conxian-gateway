@@ -166,6 +166,100 @@ pub struct ConfiguredFloor {
     pub policy_ref: String,
 }
 
+/// A resolved scalar input value at a reference time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedValue {
+    Usable(u64),
+    Stale(u64),
+    Unusable(Unusable),
+}
+
+/// Resolve a `u64` input to an owned, copyable status.
+pub fn resolve_value(input: &MeasuredInput<u64>, now: u64, max_age_secs: u64) -> ResolvedValue {
+    match resolve(input, now, max_age_secs) {
+        Resolution::Usable(o) => ResolvedValue::Usable(o.value),
+        Resolution::Stale(o) => ResolvedValue::Stale(o.value),
+        Resolution::Unusable(reason) => ResolvedValue::Unusable(reason),
+    }
+}
+
+/// The measured inputs a rail needs to price a transaction.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RailInputs {
+    pub binding: RailBinding,
+    pub cost: MeasuredInput<u64>,
+    pub congestion: MeasuredInput<u64>,
+    pub max_age_secs: u64,
+}
+
+/// The resolved status of a rail's inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RailInputStatus {
+    pub cost: ResolvedValue,
+    pub congestion: ResolvedValue,
+}
+
+impl RailInputStatus {
+    /// Both inputs must be fresh; a stale or missing input is not a number.
+    pub fn is_priceable(&self) -> bool {
+        matches!(self.cost, ResolvedValue::Usable(_))
+            && matches!(self.congestion, ResolvedValue::Usable(_))
+    }
+}
+
+impl RailInputs {
+    pub fn evaluate(&self, now: u64) -> RailInputStatus {
+        RailInputStatus {
+            cost: resolve_value(&self.cost, now, self.max_age_secs),
+            congestion: resolve_value(&self.congestion, now, self.max_age_secs),
+        }
+    }
+}
+
+/// Which rail input an observation belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputKind {
+    Cost,
+    Congestion,
+}
+
+/// A runtime observation recorded separately from the pricing decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedObservation {
+    pub binding: RailBinding,
+    pub kind: InputKind,
+    pub observation: Observation<u64>,
+}
+
+/// Append-only in-memory log of runtime observations.
+#[derive(Debug, Default, Clone)]
+pub struct ObservationLog {
+    entries: Vec<RecordedObservation>,
+}
+
+impl ObservationLog {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn record(&mut self, entry: RecordedObservation) {
+        self.entries.push(entry);
+    }
+
+    pub fn entries(&self) -> &[RecordedObservation] {
+        &self.entries
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +354,76 @@ mod tests {
         // The floor carries no observation time: it can never masquerade as
         // measured data.
         assert!(!json.contains("observed_at"));
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    fn observation(value: u64, at: u64) -> Observation<u64> {
+        Observation::new(
+            value,
+            Unit::SatsPerVbyte,
+            SourceRef::new("mempool.space"),
+            at,
+        )
+    }
+
+    fn rail(cost: MeasuredInput<u64>, congestion: MeasuredInput<u64>) -> RailInputs {
+        RailInputs {
+            binding: RailBinding::new("bitcoin", "mainnet"),
+            cost,
+            congestion,
+            max_age_secs: 60,
+        }
+    }
+
+    #[test]
+    fn priceable_only_when_both_inputs_are_fresh() {
+        let inputs = rail(
+            MeasuredInput::observed(observation(12, 1_000)),
+            MeasuredInput::observed(observation(500, 1_000)),
+        );
+        assert!(inputs.evaluate(1_030).is_priceable());
+    }
+
+    #[test]
+    fn stale_inputs_block_pricing() {
+        let inputs = rail(
+            MeasuredInput::observed(observation(12, 1_000)),
+            MeasuredInput::observed(observation(500, 1_000)),
+        );
+        let status = inputs.evaluate(1_500);
+        assert_eq!(status.cost, ResolvedValue::Stale(12));
+        assert_eq!(status.congestion, ResolvedValue::Stale(500));
+        assert!(!status.is_priceable());
+    }
+
+    #[test]
+    fn missing_input_blocks_pricing() {
+        let inputs = rail(
+            MeasuredInput::observed(observation(12, 1_000)),
+            MeasuredInput::missing(),
+        );
+        let status = inputs.evaluate(1_000);
+        assert_eq!(
+            status.congestion,
+            ResolvedValue::Unusable(Unusable::Missing)
+        );
+        assert!(!status.is_priceable());
+    }
+
+    #[test]
+    fn observation_log_keeps_runtime_records_separate() {
+        let mut log = ObservationLog::new();
+        assert!(log.is_empty());
+        log.record(RecordedObservation {
+            binding: RailBinding::new("bitcoin", "mainnet"),
+            kind: InputKind::Cost,
+            observation: observation(12, 1_000),
+        });
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.entries()[0].kind, InputKind::Cost);
     }
 }
