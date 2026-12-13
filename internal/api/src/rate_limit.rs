@@ -264,3 +264,52 @@ mod tests {
         assert!(RedisBackend::from_url("not-a-url", 10, Duration::from_secs(60)).is_none());
     }
 }
+
+#[cfg(test)]
+mod replica_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn two_replicas_share_one_budget() {
+        let backend: Arc<dyn RateLimitBackend> =
+            Arc::new(InProcessBackend::new(5, Duration::from_secs(60)));
+        let replica_a = RateLimiter::with_backend(Arc::clone(&backend));
+        let replica_b = RateLimiter::with_backend(Arc::clone(&backend));
+        let mut allowed = 0u32;
+        for i in 0..20 {
+            let limiter = if i % 2 == 0 {
+                replica_a.clone()
+            } else {
+                replica_b.clone()
+            };
+            if limiter.check("tenant-a").await {
+                allowed += 1;
+            }
+        }
+        assert_eq!(allowed, 5, "two replicas must share one budget");
+    }
+
+    #[tokio::test]
+    async fn concurrent_replicas_do_not_exceed_budget() {
+        let backend: Arc<dyn RateLimitBackend> =
+            Arc::new(InProcessBackend::new(10, Duration::from_secs(60)));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let limiter = RateLimiter::with_backend(Arc::clone(&backend));
+            handles.push(tokio::spawn(async move {
+                let mut allowed = 0u32;
+                for _ in 0..5 {
+                    if limiter.check("tenant-a").await {
+                        allowed += 1;
+                    }
+                }
+                allowed
+            }));
+        }
+        let mut total = 0u32;
+        for handle in handles {
+            total += handle.await.expect("join");
+        }
+        assert_eq!(total, 10, "concurrent replicas must not exceed one budget");
+    }
+}
