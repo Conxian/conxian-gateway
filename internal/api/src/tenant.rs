@@ -363,7 +363,7 @@ impl ManagedAuth {
                 .record(AuditEvent::new("managed_auth_denied", "anonymous", path));
             return Err(StatusCode::UNAUTHORIZED);
         };
-        if !self.limiter.check(&tenant.tenant_id) {
+        if !self.limiter.check(&tenant.tenant_id).await {
             let tenant_id = self.sentinel.redact(&tenant.tenant_id);
             warn!(tenant = %tenant_id, "Managed request rate-limited");
             self.audit.record(AuditEvent::new(
