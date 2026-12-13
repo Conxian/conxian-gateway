@@ -131,20 +131,10 @@ fn openapi_document() -> Value {
                 }
             }
         },
+        // `/api/v1/health*` and `/api/v1/chains/rpc` are generated from the
+        // shared route registry (`route_registry::PUBLIC_ROUTES`); they are not
+        // duplicated here.
         "paths": {
-            "/api/v1/health": {
-                "get": {
-                    "operationId": "getHealth",
-                    "summary": "Liveness and identity probe",
-                    "security": [],
-                    "responses": {
-                        "200": {
-                            "description": "Gateway is up.",
-                            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } }
-                        }
-                    }
-                }
-            },
             "/api/v1/billing/quote": {
                 "post": {
                     "operationId": "billingQuote",
@@ -238,27 +228,25 @@ fn openapi_document() -> Value {
             "/api/v1/capabilities": {
                 "get": {
                     "operationId": "capabilitiesManifest",
-                    "summary": "Versioned runtime capability manifest (public)",
-                    "description": "Registered capability/adapter set bound to the Core chain taxonomy version, with per-adapter operation classes (observe/route/prepare/delegated_execute/unavailable). Live health is observed where a chain RPC answers a bounded height probe (qualifies `observe` only); it never asserts production support.",
-                    "security": [],
-                    "responses": { "200": { "description": "Capability manifest." } }
+                    "summary": "Versioned runtime capability manifest",
+                    "description": "Registered capability/adapter set bound to the Core chain taxonomy version, with per-adapter operation classes (observe/route/prepare/delegated_execute/unavailable). Live health is observed where a chain RPC answers a bounded height probe (qualifies `observe` only); it never asserts production support. Mounted on the bearer-authenticated router.",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": {
+                        "200": { "description": "Capability manifest." },
+                        "401": { "description": "Missing or invalid bearer token." }
+                    }
                 }
             },
             "/api/v1/chains/list": {
                 "get": {
                     "operationId": "chainsList",
-                    "summary": "List registered chain adapters (public)",
-                    "security": [],
-                    "responses": { "200": { "description": "Registered adapters." } }
-                }
-            },
-            "/api/v1/chains/rpc": {
-                "get": {
-                    "operationId": "chainsRpcCatalog",
-                    "summary": "Verified public RPC directory (public)",
-                    "description": "One entry per Core chain: a verified public mainnet endpoint, a testnet-only endpoint, or unavailable with a reason. Static; opens no connections and takes no custody.",
-                    "security": [],
-                    "responses": { "200": { "description": "RPC directory." } }
+                    "summary": "List registered chain adapters",
+                    "description": "Mounted on the bearer-authenticated router.",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": {
+                        "200": { "description": "Registered adapters." },
+                        "401": { "description": "Missing or invalid bearer token." }
+                    }
                 }
             },
             "/api/v1/onboard": {
@@ -389,25 +377,6 @@ fn openapi_document() -> Value {
                     "security": [ { "managedKey": [] } ],
                     "parameters": [ { "name": "tenant_id", "in": "path", "required": true, "schema": { "type": "string" } } ],
                     "responses": { "200": { "description": "Usage/quota." } }
-                }
-            },
-            "/api/v1/health/live": {
-                "get": {
-                    "operationId": "healthLive",
-                    "summary": "Process liveness only",
-                    "security": [],
-                    "responses": { "200": { "description": "The process is running." } }
-                }
-            },
-            "/api/v1/health/ready": {
-                "get": {
-                    "operationId": "healthReady",
-                    "summary": "Dependency readiness; 503 when a required dependency is down",
-                    "security": [],
-                    "responses": {
-                        "200": { "description": "Every required dependency is ready." },
-                        "503": { "description": "At least one required dependency is down." }
-                    }
                 }
             },
             "/api/v1/billing/fee-report": {
@@ -588,6 +557,99 @@ pub async fn get_api_catalog() -> impl IntoResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Hand-written operations in the public `paths` that are not yet generated
+    /// from `route_registry`. This is the #1196 migration debt: it must shrink
+    /// to empty as routes move into the registry. The drift test fails if
+    /// `paths` and (registry ∪ this list) disagree in either direction, so a
+    /// route added to or removed from the document without updating its source
+    /// is caught in CI.
+    const HAND_WRITTEN_PUBLIC_PATHS: &[(&str, &str)] = &[
+        ("post", "/api/v1/billing/quote"),
+        ("post", "/api/v1/billing/subscribe"),
+        ("post", "/api/v1/billing/verify"),
+        ("get", "/api/v1/billing/balance"),
+        ("get", "/api/v1/agent"),
+        ("get", "/api/v1/agent/capabilities"),
+        ("get", "/api/v1/agent/chains"),
+        ("post", "/api/v1/agent/settle"),
+        ("post", "/api/v1/agent/verify"),
+        ("get", "/api/v1/capabilities"),
+        ("get", "/api/v1/chains/list"),
+        ("post", "/api/v1/onboard"),
+        ("get", "/api/v1/onboard/{tenant_id}"),
+        ("post", "/api/v1/signup"),
+        ("get", "/api/v1/tenants/{tenant_id}"),
+        ("delete", "/api/v1/tenants/{tenant_id}"),
+        ("post", "/api/v1/tenants/{tenant_id}/terminate"),
+        ("delete", "/api/v1/tenants/{tenant_id}/purge"),
+        ("get", "/api/v1/tenants/{tenant_id}/limits"),
+        ("post", "/api/v1/tenants/{tenant_id}/keys"),
+        ("delete", "/api/v1/tenants/{tenant_id}/keys/{key_id}"),
+        ("post", "/api/v1/tenants/{tenant_id}/deploy"),
+        ("get", "/api/v1/tenants/{tenant_id}/usage"),
+        ("get", "/api/v1/billing/fee-report"),
+        ("post", "/api/v1/billing/fee-report"),
+        ("get", "/api/v1/version"),
+        ("get", "/.well-known/api-catalog"),
+        ("get", "/.well-known/x402"),
+    ];
+
+    /// The document must publish exactly the registry's live operations plus
+    /// the declared hand-written set — nothing missing, nothing extra. This is
+    /// the "CI check asserts the spec operation count equals the router
+    /// operation count" half of #1196 that the business conformance script
+    /// (which only catches published-but-404) cannot do.
+    #[test]
+    fn openapi_paths_equal_registry_plus_handwritten() {
+        use std::collections::BTreeSet;
+        let doc = openapi_document();
+
+        let mut actual: BTreeSet<(String, String)> = BTreeSet::new();
+        for (path, methods) in doc["paths"].as_object().expect("paths object") {
+            for method in methods.as_object().expect("method object").keys() {
+                actual.insert((method.clone(), path.clone()));
+            }
+        }
+
+        let mut expected: BTreeSet<(String, String)> = BTreeSet::new();
+        for spec in crate::route_registry::PUBLIC_ROUTES
+            .iter()
+            .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
+        {
+            if spec.is_published() {
+                expected.insert((spec.method.as_str().to_string(), spec.openapi_path()));
+            }
+        }
+        for (method, path) in HAND_WRITTEN_PUBLIC_PATHS {
+            expected.insert((method.to_string(), path.to_string()));
+        }
+
+        // A route must have exactly one source: registry or hand-written.
+        for spec in crate::route_registry::PUBLIC_ROUTES
+            .iter()
+            .chain(crate::route_registry::AGENT_SURFACE_ROUTES.iter())
+        {
+            if !spec.is_published() {
+                continue;
+            }
+            let duplicated = HAND_WRITTEN_PUBLIC_PATHS.iter().any(|(method, path)| {
+                *method == spec.method.as_str() && *path == spec.openapi_path().as_str()
+            });
+            assert!(
+                !duplicated,
+                "{} {} is both registry-generated and hand-written",
+                spec.method.as_str(),
+                spec.path
+            );
+        }
+
+        let missing: Vec<_> = expected.difference(&actual).collect();
+        let extra: Vec<_> = actual.difference(&expected).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "OpenAPI paths drifted from the declared surface.\nmissing (declared, not published): {missing:?}\nextra (published, not declared): {extra:?}"
+        );
+    }
 
     #[test]
     fn openapi_is_valid_and_lists_public_paths() {

@@ -56,6 +56,10 @@ pub struct RouteSpec {
     /// Builds the method router without state. The caller applies the group's
     /// auth layer and `with_state`, exactly as it did for hand-written routes.
     pub build: fn() -> MethodRouter<AppState>,
+    /// Optional hand-authored OpenAPI operation object (the value placed under
+    /// the method key). When present it preserves a route's rich schema; when
+    /// absent [`RouteSpec::openapi_operation`] emits a minimal generic one.
+    pub openapi: Option<fn() -> Value>,
 }
 
 impl RouteSpec {
@@ -69,8 +73,12 @@ impl RouteSpec {
     }
 
     /// Minimal, truthful OpenAPI operation. Request/response bodies are
-    /// intentionally generic until the handler schemas are extracted.
+    /// intentionally generic until the handler schemas are extracted. A route
+    /// that declares `openapi` returns that hand-authored operation instead.
     pub fn openapi_operation(&self) -> Value {
+        if let Some(build) = self.openapi {
+            return build();
+        }
         let security = match self.auth {
             AuthPlane::Public => json!([]),
             AuthPlane::ManagedKey => json!([{ "managedKey": [] }]),
@@ -111,6 +119,29 @@ macro_rules! route {
                 }
                 build
             },
+            openapi: None,
+        };
+    };
+}
+
+/// Like [`get_route!`] but with a hand-authored OpenAPI operation builder that
+/// preserves the route's rich schema.
+macro_rules! get_route_doc {
+    ($name:ident, $path:literal, $handler:path, $op:literal, $summary:literal, $auth:expr, $availability:expr, $openapi:path $(,)?) => {
+        pub const $name: RouteSpec = RouteSpec {
+            method: HttpMethod::Get,
+            path: $path,
+            operation_id: $op,
+            summary: $summary,
+            auth: $auth,
+            availability: $availability,
+            build: {
+                fn build() -> MethodRouter<AppState> {
+                    get($handler)
+                }
+                build
+            },
+            openapi: Some($openapi),
         };
     };
 }
@@ -247,6 +278,105 @@ post_route!(
     Availability::Registered("execution stably disabled"),
 );
 
+// --- Public (unauthenticated) surface -------------------------------------
+//
+// These routes are declared once and mounted from the registry on the public
+// router, and the OpenAPI document renders them from the same entry. Their
+// hand-authored operations preserve the rich schemas previously inlined in
+// `discovery.rs`.
+
+fn health_openapi() -> Value {
+    json!({
+        "operationId": "getHealth",
+        "summary": "Liveness and identity probe",
+        "security": [],
+        "responses": {
+            "200": {
+                "description": "Gateway is up.",
+                "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } }
+            }
+        }
+    })
+}
+
+fn health_live_openapi() -> Value {
+    json!({
+        "operationId": "healthLive",
+        "summary": "Process liveness only",
+        "security": [],
+        "responses": { "200": { "description": "The process is running." } }
+    })
+}
+
+fn health_ready_openapi() -> Value {
+    json!({
+        "operationId": "healthReady",
+        "summary": "Dependency readiness; 503 when a required dependency is down",
+        "security": [],
+        "responses": {
+            "200": { "description": "Every required dependency is ready." },
+            "503": { "description": "At least one required dependency is down." }
+        }
+    })
+}
+
+fn chains_rpc_openapi() -> Value {
+    json!({
+        "operationId": "chainsRpcCatalog",
+        "summary": "Verified public RPC directory (public)",
+        "description": "One entry per Core chain: a verified public mainnet endpoint, a testnet-only endpoint, or unavailable with a reason. Static; opens no connections and takes no custody.",
+        "security": [],
+        "responses": { "200": { "description": "RPC directory." } }
+    })
+}
+
+get_route_doc!(
+    HEALTH,
+    "/health",
+    crate::handlers::get_health,
+    "getHealth",
+    "Liveness and identity probe",
+    AuthPlane::Public,
+    Availability::Live,
+    health_openapi,
+);
+
+get_route_doc!(
+    HEALTH_LIVE,
+    "/health/live",
+    crate::handlers::get_health_live,
+    "healthLive",
+    "Process liveness only",
+    AuthPlane::Public,
+    Availability::Live,
+    health_live_openapi,
+);
+
+get_route_doc!(
+    HEALTH_READY,
+    "/health/ready",
+    crate::handlers::get_health_ready,
+    "healthReady",
+    "Dependency readiness; 503 when a required dependency is down",
+    AuthPlane::Public,
+    Availability::Live,
+    health_ready_openapi,
+);
+
+get_route_doc!(
+    CHAINS_RPC,
+    "/chains/rpc",
+    crate::rpc_catalog::list_rpc_catalog,
+    "chainsRpcCatalog",
+    "Verified public RPC directory (public)",
+    AuthPlane::Public,
+    Availability::Live,
+    chains_rpc_openapi,
+);
+
+/// Public, unauthenticated routes mounted on the `/api/v1` public router.
+pub const PUBLIC_ROUTES: &[RouteSpec] = &[HEALTH, HEALTH_LIVE, HEALTH_READY, CHAINS_RPC];
+
 /// Routes mounted on the managed agent router (`/api/v1/agent/*`).
 pub const MANAGED_AGENT_ROUTES: &[RouteSpec] = &[
     AGENT_ACCOUNT,
@@ -287,7 +417,7 @@ pub fn mount_all(mut router: Router<AppState>, specs: &[RouteSpec]) -> Router<Ap
 /// Add the registry to the OpenAPI document: live operations into `paths`,
 /// registered ones into `x-conxian-registered` with their real status.
 pub fn extend_openapi(doc: &mut Value) {
-    for spec in AGENT_SURFACE_ROUTES {
+    for spec in AGENT_SURFACE_ROUTES.iter().chain(PUBLIC_ROUTES.iter()) {
         match spec.availability {
             Availability::Live => {
                 doc["paths"][spec.openapi_path()][spec.method.as_str()] = spec.openapi_operation();

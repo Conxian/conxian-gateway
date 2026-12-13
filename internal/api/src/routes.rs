@@ -165,15 +165,14 @@ pub fn configure_routes(
     // per-tenant rate limiting + Sentinel secret filtering).
     let managed_auth = ManagedAuth::from_env_with_store(&api_token, mor_store.clone());
 
+    // `/health*` (liveness/readiness) and the static public RPC directory are
+    // mounted from the shared registry, so the router and the OpenAPI document
+    // are generated from one declaration and cannot drift.
     let public_routes = Router::new()
-        // `/health` stays the liveness target; `/health/ready` reports each
-        // declared dependency and answers 503 when a required one is down.
-        .route("/health", get(handlers::get_health))
-        .route("/health/live", get(handlers::get_health_live))
-        .route("/health/ready", get(handlers::get_health_ready))
-        // Static, verified public RPC directory aligned with the Core chain
-        // taxonomy. Read-only; no connection is opened and no secret is read.
-        .route("/chains/rpc", get(crate::rpc_catalog::list_rpc_catalog))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::PUBLIC_ROUTES,
+        ))
         .route(
             "/billing/subscribe",
             post(crate::billing::subscribe_handler),
