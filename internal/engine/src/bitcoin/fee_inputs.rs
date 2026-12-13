@@ -10,7 +10,10 @@
 //! `unavailable`/`stale` state; the caller then falls back to the configured
 //! (owner-approved) floor rather than treating a default as measured data.
 
-use lib_conxian_core::fee::{load_factor_from_mempool_percentile, LoadOracle};
+use lib_conxian_core::fee::{
+    calculate_dynamic_fee, load_factor_from_mempool_percentile, DynamicFeeResult, FeeError,
+    FeeOptions, LoadOracle,
+};
 use serde::{Deserialize, Serialize};
 
 /// Default freshness window (seconds) for a mempool observation. Beyond this the
@@ -129,9 +132,45 @@ impl LoadOracle for MeasuredLoadOracle {
     }
 }
 
+/// Apply a measured load oracle to a dynamic fee calculation (Gateway #531).
+///
+/// The core fee model takes a numeric load factor, so the measured (or
+/// floor-fallback) factor is injected here rather than defaulted at the call
+/// site.
+pub fn calculate_measured_fee(
+    base: FeeOptions,
+    oracle: &dyn LoadOracle,
+) -> Result<DynamicFeeResult, FeeError> {
+    calculate_dynamic_fee(FeeOptions {
+        system_load_factor: oracle.load_factor(),
+        ..base
+    })
+}
+
+/// Calculate a fee from a measured observation and report the state used.
+///
+/// The returned [`MeasuredInputState`] lets the caller surface whether the
+/// factor was measured (`Observed`) or the configured floor (`Stale` /
+/// `Unavailable`).
+pub fn calculate_measured_fee_from_observation(
+    base: FeeOptions,
+    observation: &MempoolLoadObservation,
+    now: u64,
+    freshness_seconds: u64,
+    fallback_factor: f64,
+) -> Result<(DynamicFeeResult, MeasuredInputState), FeeError> {
+    let oracle =
+        MeasuredLoadOracle::new(observation.clone(), freshness_seconds, fallback_factor, now);
+    let state = oracle.state();
+    let result = calculate_measured_fee(base, &oracle)?;
+    Ok((result, state))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lib_conxian_core::control_model::TrustTier;
+    use lib_conxian_core::fee::{SettlementRail, VolumeDecayTier};
 
     fn obs(percentile: f64, at: u64) -> MempoolLoadObservation {
         MempoolLoadObservation::new(percentile, at, "bitcoin-core:getblockstats")
@@ -183,5 +222,57 @@ mod tests {
     fn fallback_factor_is_respected_when_unavailable() {
         let oracle = MeasuredLoadOracle::new(obs(99.0, 1_000), 60, 1.5, 10_000);
         assert_eq!(oracle.load_factor(), 1.5);
+    }
+
+    fn base_options() -> FeeOptions {
+        FeeOptions {
+            trust_tier: TrustTier::Managed,
+            rail: SettlementRail::Lightning,
+            amount_sat: 10_000,
+            volume_decay_tier: VolumeDecayTier::Tier1,
+            system_load_factor: 1.0,
+            enterprise_subscription_cap: false,
+        }
+    }
+
+    #[test]
+    fn measured_fee_applies_observed_congestion() {
+        let (result, state) = calculate_measured_fee_from_observation(
+            base_options(),
+            &obs(95.0, 1_000),
+            1_000,
+            60,
+            1.0,
+        )
+        .expect("fee");
+        assert_eq!(state, MeasuredInputState::Observed);
+        assert!((result.system_load_factor - 2.5).abs() < 1e-9);
+        let baseline = calculate_dynamic_fee(base_options()).expect("baseline");
+        assert!(result.effective_fee_sat > baseline.effective_fee_sat);
+    }
+
+    #[test]
+    fn stale_observation_falls_back_to_floor_in_the_fee() {
+        let (result, state) = calculate_measured_fee_from_observation(
+            base_options(),
+            &obs(95.0, 1_000),
+            1_061,
+            60,
+            1.0,
+        )
+        .expect("fee");
+        assert_eq!(state, MeasuredInputState::Stale);
+        assert_eq!(result.system_load_factor, 1.0);
+    }
+
+    #[test]
+    fn observer_only_tier_is_rejected_by_the_caller() {
+        let mut options = base_options();
+        options.trust_tier = TrustTier::ObserverOnly;
+        let oracle = MeasuredLoadOracle::new(obs(95.0, 1_000), 60, 1.0, 1_000);
+        assert_eq!(
+            calculate_measured_fee(options, &oracle),
+            Err(FeeError::ObserverOnlyTier)
+        );
     }
 }
