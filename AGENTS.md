@@ -17,6 +17,10 @@
 - **Observability**: Prometheus metrics and structured tracing required for all new modules.
 - **Persistence**: Any stateful component must use the atomic persistence layer.
 
+## Local-only files
+- `.openhands/` holds agent memory and session state. It is gitignored and must never be staged.
+- Stage explicit paths; never use `git add -A` or `git add .` in this repository. Secret scanning is a backstop, not a licence to stage everything.
+
 ## Current State
 - **Version**: v0.1.5 (Cargo.toml)
 - **lib-conxian-core**: v0.3.3 line (pinned by exact full-SHA `rev` to the `dev` commit after the v0.3.3 tag; published to crates.io)
