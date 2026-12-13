@@ -48,7 +48,7 @@ record if the cause is not understood.
 - Related records and commands:
 - `docs/DEPLOY_MODES.md`
 - `docs/REDEPLOY_RUNBOOK.md`
-- `docs/OPERATIONS.md`
+- `docs/RUNTIME_INITIALIZATION.md`
 
 ## 6. Post-deploy
 
