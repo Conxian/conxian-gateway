@@ -245,3 +245,30 @@ claims are stale or wrong. Verified against source and live issues this pass:
 hardening, shared rate-limit + audit sink, proposal-only → verifier roadmap), but
 re-anchor every action to a *live* issue and correct the licensing/DNS/#1116
 claims before any external publication.
+
+## #1196 progress (2026-12-13, later)
+
+Incremental step toward "generated from the same Router":
+
+- `RouteSpec` now carries an optional hand-authored OpenAPI operation, so a
+  migrated route keeps its rich schema.
+- `PUBLIC_ROUTES` (`/health`, `/health/live`, `/health/ready`, `/chains/rpc`)
+  are declared once in `route_registry`, **mounted from the registry** on the
+  public router, and rendered into `/openapi.json` from the same entry. They are
+  no longer hand-duplicated in `discovery.rs`.
+- **Truthfulness fix:** `/api/v1/capabilities` and `/api/v1/chains/list` are
+  mounted on the bearer router but were published as public (`security: []`);
+  they now declare `bearerAuth` and `401`.
+- **Drift test:** `openapi_paths_equal_registry_plus_handwritten` asserts the
+  published `paths` equal registry-live operations plus a declared
+  `HAND_WRITTEN_PUBLIC_PATHS` set, in both directions, and that no route is
+  declared twice. This is the "spec operation count == declared router count"
+  half of #1196 that the business conformance script (published-but-404) cannot
+  detect.
+
+Remaining #1196 debt: the `HAND_WRITTEN_PUBLIC_PATHS` set (billing, agent core,
+onboarding, tenants, version, `.well-known`) is still hand-authored because those
+groups use distinct state types (`onboarding` API state, `webhook_state`) that
+the `AppState`-typed `RouteSpec` cannot mount uniformly. Migrating them — or
+extending the registry to per-group state — is the next step to drive that list
+to empty.
