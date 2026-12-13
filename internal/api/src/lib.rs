@@ -19,6 +19,7 @@ pub mod device;
 pub mod discovery;
 pub mod fiat;
 pub mod handlers;
+pub mod l402;
 pub mod lightning;
 pub mod liquidity;
 pub mod m2m_auth;
