@@ -189,3 +189,59 @@ tracking evidence/qualification, not missing implementation:
    Lightning node; deploy the protocol-fee vault to testnet.
 4. **Evidence pass** — attach runtime evidence to the code-complete items
    (#768, #1242, #713) and close them.
+
+## Cross-check: "Dual-Agent Technical & Strategic Audit Review" (PDF, 2026-12-13)
+
+An external agent produced an 8-page "Agent A / Agent B" audit. It is a good
+architectural narrative but it is **not evidence-checked**, and several load-bearing
+claims are stale or wrong. Verified against source and live issues this pass:
+
+### Claims that check out
+- **Branch divergence is real and exactly as stated:** `main`=2115, `staged`=2095,
+  `dev`=2075 commits in `conxian-gateway`. Main is ahead of the integration
+  branches, so direct-to-main promotions were not forward-reconciled. Genuine
+  release-provenance risk.
+- **Toolchain pins:** Node 26 (`.node-version`/`.nvmrc`) and `pnpm@12.21.0`
+  (`package.json`) are exactly right.
+- **M2M default:** `M2M_GATEWAY_AUTH_MODE` unset ⇒ `GatewayAuthMode::Legacy`
+  (`internal/api/src/m2m_auth.rs`). JWT is opt-in. (Nuance: legacy still requires
+  the bearer token/managed key — it is *not* unauthenticated, and an explicit
+  jwt/dual request with incomplete config fails closed, never downgrading.)
+- **Startup secrets:** exactly `API_TOKEN` (legacy alias `CONXIAN_GATEWAY_AUTH_TOKEN`),
+  `SETTLEMENT_INGRESS_SECRET`, `OFFLINE_QUEUE_SECRET`
+  (`scripts/startup_secret_preflight.py`).
+- **Rate limiter is single-process:** `internal/api/src/rate_limit.rs` is an
+  in-process `Arc<Mutex<HashMap>>` fixed-window limiter. Horizontal scaling on App
+  Platform needs a shared backend (a `RedisCoordinator` exists but is not wired
+  into the limiter).
+- **Settlement is proposal-only / fail-closed** (owner decision), and
+  `conxian-cli init/doctor/status` do not qualify deployment — both critiques hold.
+
+### Claims that are wrong or stale (do not publish as-is)
+- **#1116 is CLOSED (2026-12-01).** The report's Priority #1 — "unblock BitVM2
+  verifier (#1116)" — cites a closed, owner-resolved item. It was resolved by
+  **proposal-only settlement** (PR #1152, owner decision), not by shipping a live
+  verifier. The live settlement trackers are #975, #976, #1232, #768, #796, #729.
+- **DNS drift is stale.** `sdk`, `platform`, and `market.conxian.org` all resolve
+  now (Cloudflare `104.21.20.224`), consistent with prior "redirects 200"
+  observations. They are not "unresolved."
+- **Licensing is mis-stated.** `cmd/gateway` is **AGPL-3.0-or-later**, not MIT.
+  Only `cmd/conxian-cli` (workspace default) is MIT; `cmd/gateway` and all of
+  `internal/*` are AGPL. The "MIT for cmd/" boundary is wrong.
+- **Persistence is oversimplified.** The API/state layer is Postgres (`sqlx`,
+  Neon); SQLite (`rusqlite`) is the `conxian-core` persistence layer, documented in
+  `docs/PERSISTENCE_TOPOLOGY.md`. "Single-writer SQLite" is only half the picture.
+
+### What the report misses (relative to this pass)
+- It never mentions **#976 L402** — the "Lightning-402 is misnamed / half of L402"
+  gap this pass fixed — even though it reviews the settlement surface.
+- It never mentions **#1196** (the OpenAPI document is not generated from the
+  router), which is the actual Phase-0 structural gap.
+- Its "deploy multi-replica on DO App Platform" advice ignores that the **DO team
+  is currently `locked` for non-payment** and the **Lightning node is ~691k blocks
+  behind** — the real blockers on settlement.
+
+**Verdict:** keep the report's strategic framing (branch reconciliation, M2M
+hardening, shared rate-limit + audit sink, proposal-only → verifier roadmap), but
+re-anchor every action to a *live* issue and correct the licensing/DNS/#1116
+claims before any external publication.
