@@ -228,7 +228,12 @@ pub async fn get_x402_discovery() -> Json<Value> {
                 "resources": payable
             }
         },
-        "payable_resources": payable
+        "payable_resources": payable,
+        // The Lightning lane is L402. This document is retained only so existing
+        // x402 clients keep working; it points at the canonical L402 discovery.
+        "deprecated": true,
+        "superseded_by": "/.well-known/l402",
+        "canonical_rail": "l402"
     }))
 }
 
@@ -262,6 +267,8 @@ fn l402_discovery_document() -> Value {
         },
         "macaroon": { "version": 2, "caveats": ["resource", "expiry"] },
         "verification": "stateless: HMAC-signed macaroon bound to the invoice payment hash; sha256(preimage)==payment_hash; resource and expiry caveats enforced; payment hash is single-use",
+        "canonical": true,
+        "deprecates": "/.well-known/x402",
         "related": { "stablecoin_x402": "/.well-known/x402" }
     })
 }
@@ -501,10 +508,20 @@ mod tests {
         assert!(!crate::x402::X402_PROTECTED_SUFFIXES.is_empty());
     }
 
+    #[tokio::test]
+    async fn x402_discovery_is_deprecated_in_favour_of_l402() {
+        let doc = get_x402_discovery().await.0;
+        assert_eq!(doc["deprecated"], true);
+        assert_eq!(doc["superseded_by"], "/.well-known/l402");
+        assert_eq!(doc["canonical_rail"], "l402");
+    }
+
     #[test]
     fn l402_discovery_document_is_truthful() {
         let doc = l402_discovery_document();
         assert_eq!(doc["protocol"], "L402");
+        assert_eq!(doc["canonical"], true);
+        assert_eq!(doc["deprecates"], "/.well-known/x402");
         assert_eq!(doc["credential"]["header"], "Authorization");
         assert!(doc["credential"]["format"]
             .as_str()
