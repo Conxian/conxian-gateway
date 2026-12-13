@@ -108,6 +108,7 @@ organization vault as `conxian-duns-number`.
 
 Payfast is a South African processor with a hosted form and an ITN webhook. It is not
 a wallet rail, but it is part of the same card checkout surface. It is implemented in
+`internal/api/src/payfast.rs`; `docs/PAYFAST_SANDBOX.md` is the sandbox runbook. It is implemented in
 `internal/api/src/payfast.rs`; see `docs/PAYFAST_SANDBOX.md` for the sandbox runbook.
 
 - Checkout: signed form POST to `/eng/process` (sandbox: `sandbox.payfast.co.za`).
