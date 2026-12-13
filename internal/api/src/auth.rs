@@ -276,6 +276,9 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
         ("POST", "/canton/cbtc/verify" | "/canton/state/translate" | "/alex/prepare") => {
             Some("read:settlement")
         }
+        ("POST", "/bitflow/prepare") => Some("read:settlement"),
+        ("POST", "/bitflow/swap") => Some("write:settlement"),
+        ("GET", "/liquidity/snapshot") => Some("read:settlement"),
         ("POST", "/rwa/machine/verify-revenue") => Some("read:treasury"),
         _ => None,
     }
@@ -445,6 +448,9 @@ mod tests {
             ("GET", "/api/v1/alex/quote"),
             ("POST", "/api/v1/alex/prepare"),
             ("POST", "/api/v1/alex/swap"),
+            ("POST", "/api/v1/bitflow/prepare"),
+            ("POST", "/api/v1/bitflow/swap"),
+            ("GET", "/api/v1/liquidity/snapshot"),
             ("GET", "/api/v1/payments/journal"),
             ("GET", "/api/v1/payments/intents/pi_1"),
             ("POST", "/api/v1/payments/intents"),
