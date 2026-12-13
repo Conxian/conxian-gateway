@@ -23,6 +23,7 @@ pub mod handlers;
 pub mod l402;
 pub mod lightning;
 pub mod liquidity;
+pub mod liquidity_lease;
 pub mod m2m_auth;
 pub mod mempool_telemetry;
 pub mod metered_charge_store;

@@ -279,6 +279,9 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
         ("POST", "/bitflow/prepare") => Some("read:settlement"),
         ("POST", "/bitflow/swap") => Some("write:settlement"),
         ("GET", "/liquidity/snapshot") => Some("read:settlement"),
+        ("GET", "/liquidity/lease/policy") => Some("read:settlement"),
+        // Non-mutating quote: it validates and prices, it does not execute.
+        ("POST", "/liquidity/lease/quote") => Some("read:settlement"),
         ("POST", "/rwa/machine/verify-revenue") => Some("read:treasury"),
         _ => None,
     }
@@ -451,6 +454,8 @@ mod tests {
             ("POST", "/api/v1/bitflow/prepare"),
             ("POST", "/api/v1/bitflow/swap"),
             ("GET", "/api/v1/liquidity/snapshot"),
+            ("GET", "/api/v1/liquidity/lease/policy"),
+            ("POST", "/api/v1/liquidity/lease/quote"),
             ("GET", "/api/v1/payments/journal"),
             ("GET", "/api/v1/payments/intents/pi_1"),
             ("POST", "/api/v1/payments/intents"),
