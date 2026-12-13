@@ -302,3 +302,22 @@ At 2026-12-13 the promotion chain was clean and fast-forwardable: `dev ⊆ stage
 non-blocking `.github/workflows/branch-provenance.yml`, and `scripts/backmerge.sh`
 (ff-only, dry-run by default, refuses anything that needs a real merge). Reconcile with
 `scripts/backmerge.sh --apply`; the PR *routing* rules stay in `branch-promotion-policy.yml`.
+
+## Milestone & roadmap status (2026-12-13)
+
+Milestone **#1 — "Gateway Engine — Structural Closure (2026-Q4)"** (due 2026-12-31) tracks the
+public-surface closure work. Issues #976, #1196, #1394, #1395, #1396, #1397, #1398 are assigned.
+
+| Issue | P | State | Delivered | Remaining |
+|---|---|---|---|---|
+| #1196 | P0 | done | OpenAPI 100% registry-generated; `HAND_WRITTEN_PUBLIC_PATHS` deleted; drift test (307f9a2) | none for the public surface |
+| #1398 | P0 | verification | balance authenticated + tenant-scoped (3e6dee2) | independent verification |
+| #976 | P0 | partial | `/.well-known/l402` discovery + truthfulness test (295ed6d) | macaroon/preimage conformance scope |
+| #1395 | P1 | verification | bitflow/liquidity scopes + assertions (c6d51ce) | activation = owner decision |
+| #1394 | P1 | verification | provenance guard + ff helper (7e69e3e/431d5dc) | backmerge PR #1402, then staged→dev |
+| #1396 | P2 | partial | `RateLimitBackend` trait + fail-closed `from_env` + audit sinks (abd6de3) | Redis counter adapter, shared sink, wiring denials |
+| #1397 | — | tracking | umbrella index updated | follows children |
+
+Delivery: PR **#1403** (feature → dev) and backmerge PR **#1402** (main → staged).
+Inventory refreshed: `docs/openapi-route-inventory.json` now reports 41 published / 139 mounted;
+`scripts/openapi_route_inventory.py` parses the new registry macro family so `--check` stays green.
