@@ -93,6 +93,11 @@ jobs:
           python3 -m unittest discover -s tests -p test_verify_required_secrets.py
           python3 scripts/verify_required_secrets.py
 
+  dependency-alignment:
+    uses: Conxian/.github/.github/workflows/dependency-alignment.yml@06711436e416d3b78b4911950b70f8af8eb23d12
+    with:
+      baseline: scripts/dependency_alignment_baseline.json
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest

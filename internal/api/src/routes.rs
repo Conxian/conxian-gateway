@@ -366,6 +366,10 @@ pub fn configure_routes(
             "/musig2/aggregate-keys",
             post(handlers::aggregate_musig2_keys),
         )
+        .route(
+            "/musig2/aggregate-signatures",
+            post(handlers::aggregate_musig2_signatures),
+        )
         .route("/verify/worldcoin", post(world_id::verify_world_id))
         .route("/m2m/settle", post(handlers::settle_m2m))
         .route(

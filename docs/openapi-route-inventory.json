@@ -3,13 +3,13 @@
   "issue": "conxian-gateway#1196",
   "summary": {
     "router_blocks": 6,
-    "mounted_operations": 141,
+    "mounted_operations": 142,
     "openapi_paths": 39,
     "openapi_operations": 41,
     "published_not_mounted": 0,
     "gated_operations": 13,
     "registered_not_live": 6,
-    "mounted_not_published": 82
+    "mounted_not_published": 83
   },
   "nests": [
     "/admin/v1",
@@ -400,6 +400,11 @@
     {
       "router": "private_routes",
       "path": "/musig2/aggregate-keys",
+      "method": "post"
+    },
+    {
+      "router": "private_routes",
+      "path": "/musig2/aggregate-signatures",
       "method": "post"
     },
     {

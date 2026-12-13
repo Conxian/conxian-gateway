@@ -1,0 +1,694 @@
+{
+  "packages": {
+    "aead": {
+      "allowed": [
+        "0.5.2",
+        "0.6.1"
+      ],
+      "default": "0.6.1",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "aes": {
+      "allowed": [
+        "0.8.4",
+        "0.9.4"
+      ],
+      "default": "0.9.4",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "ark-ff": {
+      "allowed": [
+        "0.3.0",
+        "0.4.2",
+        "0.5.0",
+        "0.6.0"
+      ],
+      "default": "0.6.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "ark-ff-asm": {
+      "allowed": [
+        "0.3.0",
+        "0.4.2",
+        "0.5.0",
+        "0.6.0"
+      ],
+      "default": "0.6.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "ark-ff-macros": {
+      "allowed": [
+        "0.3.0",
+        "0.4.2",
+        "0.5.0",
+        "0.6.0"
+      ],
+      "default": "0.6.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "ark-serialize": {
+      "allowed": [
+        "0.3.0",
+        "0.4.2",
+        "0.5.0",
+        "0.6.0"
+      ],
+      "default": "0.6.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "ark-std": {
+      "allowed": [
+        "0.3.0",
+        "0.4.0",
+        "0.5.0",
+        "0.6.0"
+      ],
+      "default": "0.6.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "base16ct": {
+      "allowed": [
+        "0.2.0",
+        "1.0.0"
+      ],
+      "default": "1.0.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "base64": {
+      "allowed": [
+        "0.13.1",
+        "0.21.7",
+        "0.22.1",
+        "0.23.1"
+      ],
+      "default": "0.23.1",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "bech32": {
+      "allowed": [
+        "0.9.1",
+        "0.11.1",
+        "0.12.0"
+      ],
+      "default": "0.12.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "bitcoin-internals": {
+      "allowed": [
+        "0.6.0",
+        "0.7.0"
+      ],
+      "default": "0.7.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "bitcoin_hashes": {
+      "allowed": [
+        "0.14.101",
+        "1.2.0"
+      ],
+      "default": "1.2.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "bitflags": {
+      "allowed": [
+        "1.3.2",
+        "2.13.2"
+      ],
+      "default": "2.13.2",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "blake2": {
+      "allowed": [
+        "0.10.6",
+        "0.11.0"
+      ],
+      "default": "0.11.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "block-buffer": {
+      "allowed": [
+        "0.10.4",
+        "0.12.1"
+      ],
+      "default": "0.12.1",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "chacha20": {
+      "allowed": [
+        "0.9.1",
+        "0.10.2"
+      ],
+      "default": "0.10.2",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "cipher": {
+      "allowed": [
+        "0.4.4",
+        "0.5.2"
+      ],
+      "default": "0.5.2",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "const-oid": {
+      "allowed": [
+        "0.9.6",
+        "0.10.3"
+      ],
+      "default": "0.10.3",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "core-foundation": {
+      "allowed": [
+        "0.9.4",
+        "0.10.1"
+      ],
+      "default": "0.10.1",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "cpufeatures": {
+      "allowed": [
+        "0.2.17",
+        "0.3.1"
+      ],
+      "default": "0.3.1",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "crypto-bigint": {
+      "allowed": [
+        "0.5.5",
+        "0.7.11"
+      ],
+      "default": "0.7.11",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "crypto-common": {
+      "allowed": [
+        "0.1.7",
+        "0.2.2"
+      ],
+      "default": "0.2.2",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "defmt": {
+      "allowed": [
+        "0.3.101",
+        "1.2.0"
+      ],
+      "default": "1.2.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "der": {
+      "allowed": [
+        "0.7.10",
+        "0.8.3"
+      ],
+      "default": "0.8.3",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "digest": {
+      "allowed": [
+        "0.9.0",
+        "0.10.7",
+        "0.11.3"
+      ],
+      "default": "0.11.3",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "ecdsa": {
+      "allowed": [
+        "0.16.9",
+        "0.17.0"
+      ],
+      "default": "0.17.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "educe": {
+      "allowed": [
+        "0.6.0",
+        "0.7.6"
+      ],
+      "default": "0.7.6",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "elliptic-curve": {
+      "allowed": [
+        "0.13.8",
+        "0.14.3"
+      ],
+      "default": "0.14.3",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "fastrlp": {
+      "allowed": [
+        "0.3.1",
+        "0.4.0"
+      ],
+      "default": "0.4.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "ff": {
+      "allowed": [
+        "0.13.1",
+        "0.14.0"
+      ],
+      "default": "0.14.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "getrandom": {
+      "allowed": [
+        "0.2.17",
+        "0.3.4",
+        "0.4.3"
+      ],
+      "default": "0.4.3",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "group": {
+      "allowed": [
+        "0.13.0",
+        "0.14.0"
+      ],
+      "default": "0.14.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "hashbrown": {
+      "allowed": [
+        "0.12.3",
+        "0.13.2",
+        "0.14.5",
+        "0.16.1",
+        "0.17.2"
+      ],
+      "default": "0.17.2",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "hashlink": {
+      "allowed": [
+        "0.11.1",
+        "0.12.2"
+      ],
+      "default": "0.12.2",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "hex-conservative": {
+      "allowed": [
+        "0.2.3",
+        "1.3.0"
+      ],
+      "default": "1.3.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "hmac": {
+      "allowed": [
+        "0.12.1",
+        "0.13.0"
+      ],
+      "default": "0.13.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "indexmap": {
+      "allowed": [
+        "1.9.3",
+        "2.14.2"
+      ],
+      "default": "2.14.2",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "inout": {
+      "allowed": [
+        "0.1.4",
+        "0.2.6"
+      ],
+      "default": "0.2.6",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "itertools": {
+      "allowed": [
+        "0.10.5",
+        "0.13.0"
+      ],
+      "default": "0.13.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "jiff": {
+      "allowed": [
+        "0.2.46",
+        "1.0.3"
+      ],
+      "default": "1.0.3",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "jiff-core": {
+      "allowed": [
+        "0.1.8",
+        "1.0.2"
+      ],
+      "default": "1.0.2",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "jiff-static": {
+      "allowed": [
+        "0.2.46",
+        "1.0.3"
+      ],
+      "default": "1.0.3",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "jiff-tzdb": {
+      "allowed": [
+        "0.1.10",
+        "1.0.0"
+      ],
+      "default": "1.0.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "jiff-tzdb-platform": {
+      "allowed": [
+        "0.1.3",
+        "1.0.0"
+      ],
+      "default": "1.0.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "k256": {
+      "allowed": [
+        "0.13.4",
+        "0.14.0"
+      ],
+      "default": "0.14.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "minreq": {
+      "allowed": [
+        "2.14.1",
+        "3.0.0"
+      ],
+      "default": "3.0.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "num-bigint": {
+      "allowed": [
+        "0.4.8",
+        "0.5.1"
+      ],
+      "default": "0.5.1",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "pkcs8": {
+      "allowed": [
+        "0.10.2",
+        "0.11.0"
+      ],
+      "default": "0.11.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "quick-xml": {
+      "allowed": [
+        "0.41.0",
+        "0.42.0"
+      ],
+      "default": "0.42.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "r-efi": {
+      "allowed": [
+        "5.3.0",
+        "6.0.0"
+      ],
+      "default": "6.0.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "rand": {
+      "allowed": [
+        "0.8.8",
+        "0.9.5",
+        "0.10.5"
+      ],
+      "default": "0.10.5",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "rand_chacha": {
+      "allowed": [
+        "0.3.1",
+        "0.9.0"
+      ],
+      "default": "0.9.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "rand_core": {
+      "allowed": [
+        "0.6.4",
+        "0.9.5",
+        "0.10.1"
+      ],
+      "default": "0.10.1",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "rfc6979": {
+      "allowed": [
+        "0.4.0",
+        "0.6.0"
+      ],
+      "default": "0.6.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "ripemd": {
+      "allowed": [
+        "0.1.3",
+        "0.2.0"
+      ],
+      "default": "0.2.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "rustc_version": {
+      "allowed": [
+        "0.3.3",
+        "0.4.1"
+      ],
+      "default": "0.4.1",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "schemars": {
+      "allowed": [
+        "0.9.0",
+        "1.2.3"
+      ],
+      "default": "1.2.3",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "sec1": {
+      "allowed": [
+        "0.7.3",
+        "0.8.1"
+      ],
+      "default": "0.8.1",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "secp256k1": {
+      "allowed": [
+        "0.29.100",
+        "0.30.0",
+        "0.31.1",
+        "0.33.1"
+      ],
+      "default": "0.33.1",
+      "reason": "crypto boundary: bitcoin 0.32, nostr/nwc 0.45, musig2 0.4.1, enclave SDK",
+      "removal": "remove 0.29/0.30/0.31 when those parents move to 0.33"
+    },
+    "secp256k1-sys": {
+      "allowed": [
+        "0.10.1",
+        "0.11.0",
+        "0.14.1"
+      ],
+      "default": "0.14.1",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "semver": {
+      "allowed": [
+        "0.11.0",
+        "1.0.28"
+      ],
+      "default": "1.0.28",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "sha2": {
+      "allowed": [
+        "0.10.9",
+        "0.11.3"
+      ],
+      "default": "0.11.3",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "signature": {
+      "allowed": [
+        "2.2.0",
+        "3.0.0"
+      ],
+      "default": "3.0.0",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "spki": {
+      "allowed": [
+        "0.7.3",
+        "0.8.1"
+      ],
+      "default": "0.8.1",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "syn": {
+      "allowed": [
+        "1.0.109",
+        "2.0.119",
+        "3.0.10"
+      ],
+      "default": "3.0.10",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "thiserror": {
+      "allowed": [
+        "1.0.69",
+        "2.0.21"
+      ],
+      "default": "2.0.21",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "thiserror-impl": {
+      "allowed": [
+        "1.0.69",
+        "2.0.21"
+      ],
+      "default": "2.0.21",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "toml_datetime": {
+      "allowed": [
+        "0.6.11",
+        "1.1.3+spec-1.1.0"
+      ],
+      "default": "1.1.3+spec-1.1.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "toml_edit": {
+      "allowed": [
+        "0.22.27",
+        "0.25.21+spec-1.1.0"
+      ],
+      "default": "0.25.21+spec-1.1.0",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "tower-http": {
+      "allowed": [
+        "0.6.11",
+        "0.7.1"
+      ],
+      "default": "0.7.1",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "universal-hash": {
+      "allowed": [
+        "0.5.1",
+        "0.6.1"
+      ],
+      "default": "0.6.1",
+      "reason": "crypto boundary; a parent crate pins this major",
+      "removal": "remove when the parent upgrades to the default"
+    },
+    "webpki-roots": {
+      "allowed": [
+        "0.26.11",
+        "1.0.12"
+      ],
+      "default": "1.0.12",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "windows-sys": {
+      "allowed": [
+        "0.52.0",
+        "0.61.2"
+      ],
+      "default": "0.61.2",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    },
+    "winnow": {
+      "allowed": [
+        "0.7.15",
+        "1.0.5"
+      ],
+      "default": "1.0.5",
+      "reason": "transitive duplicate; parent crates pin different majors",
+      "removal": "remove when parent crates converge on the default"
+    }
+  }
+}
