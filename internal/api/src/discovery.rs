@@ -338,6 +338,14 @@ fn openapi_document() -> Value {
                     "security": [],
                     "responses": { "200": { "description": "Payable resources and price." } }
                 }
+            },
+            "/.well-known/l402": {
+                "get": {
+                    "operationId": "l402Discovery",
+                    "summary": "Lightning L402 discovery document",
+                    "security": [],
+                    "responses": { "200": { "description": "L402 challenge, credential and price." } }
+                }
             }
         },
         // Config-gated groups are declared here rather than in `paths`. An
@@ -437,6 +445,40 @@ pub async fn get_x402_discovery() -> Json<Value> {
     }))
 }
 
+/// L402 (Lightning-native) payment-discovery document.
+///
+/// `GET /.well-known/l402` — describes the macaroon-bound challenge an agent
+/// receives on a paid route, how to return the preimage to authenticate, and
+/// the per-call price. The price is read from the canonical `x402` constants
+/// so the Lightning lane cannot drift from the advertised amount.
+pub async fn get_l402_discovery() -> Json<Value> {
+    Json(l402_discovery_document())
+}
+
+fn l402_discovery_document() -> Value {
+    json!({
+        "protocol": "L402",
+        "version": "1",
+        "description": "Lightning-native pay-per-call. The 402 response advertises a macaroon bound to the invoice payment hash; return the preimage to authenticate.",
+        "network": "lightning",
+        "price": {
+            "asset": crate::x402::X402_ASSET,
+            "per_call_satoshi": crate::x402::X402_PER_CALL_SATOSHI
+        },
+        "challenge": {
+            "header": "WWW-Authenticate",
+            "format": "L402 macaroon=\"<base64-macaroon>\", invoice=\"<bolt11>\""
+        },
+        "credential": {
+            "header": "Authorization",
+            "format": "L402 <base64-macaroon>:<hex-preimage>"
+        },
+        "macaroon": { "version": 2, "caveats": ["resource", "expiry"] },
+        "verification": "stateless: HMAC-signed macaroon bound to the invoice payment hash; sha256(preimage)==payment_hash; resource and expiry caveats enforced; payment hash is single-use",
+        "related": { "stablecoin_x402": "/.well-known/x402" }
+    })
+}
+
 /// RFC 9727 `api-catalog` linkset.
 ///
 /// `GET /.well-known/api-catalog` — `application/linkset+json`
@@ -502,6 +544,7 @@ mod tests {
         ("get", "/api/v1/version"),
         ("get", "/.well-known/api-catalog"),
         ("get", "/.well-known/x402"),
+        ("get", "/.well-known/l402"),
     ];
 
     /// The document must publish exactly the registry's live operations plus
@@ -721,5 +764,27 @@ mod tests {
         assert_eq!(doc, serde_json::json!(1000));
         assert_eq!(crate::x402::X402_ASSET, "sBTC");
         assert!(!crate::x402::X402_PROTECTED_SUFFIXES.is_empty());
+    }
+
+    #[test]
+    fn l402_discovery_document_is_truthful() {
+        let doc = l402_discovery_document();
+        assert_eq!(doc["protocol"], "L402");
+        assert_eq!(doc["credential"]["header"], "Authorization");
+        assert!(doc["credential"]["format"]
+            .as_str()
+            .expect("credential format")
+            .contains("L402"));
+        assert_eq!(doc["challenge"]["header"], "WWW-Authenticate");
+        assert!(doc["verification"]
+            .as_str()
+            .expect("verification")
+            .contains("preimage"));
+        // The advertised price and asset must be the canonical constants.
+        assert_eq!(doc["price"]["asset"], crate::x402::X402_ASSET);
+        assert_eq!(
+            doc["price"]["per_call_satoshi"],
+            serde_json::json!(crate::x402::X402_PER_CALL_SATOSHI)
+        );
     }
 }

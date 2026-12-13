@@ -668,6 +668,10 @@ pub fn configure_routes(
             "/.well-known/x402",
             get(crate::discovery::get_x402_discovery),
         )
+        .route(
+            "/.well-known/l402",
+            get(crate::discovery::get_l402_discovery),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             latency_tracker,
