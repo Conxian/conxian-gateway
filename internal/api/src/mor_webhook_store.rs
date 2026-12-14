@@ -246,6 +246,8 @@ pub const PAYSTACK_CLAIMS_MIGRATION: &str =
 pub const PAYFAST_CLAIMS_MIGRATION: &str =
     include_str!("../../../migrations/0011_payfast_claims.sql");
 pub const AUDIT_EVENTS_MIGRATION: &str = include_str!("../../../migrations/0012_audit_events.sql");
+pub const BILLING_STATE_MIGRATION: &str =
+    include_str!("../../../migrations/0013_billing_state.sql");
 
 /// Applies the idempotent schema migrations to `pool`.
 ///
@@ -276,6 +278,7 @@ pub async fn run_migrations(pool: &PgPool) -> Result<(), String> {
         ("0010_paystack_claims", PAYSTACK_CLAIMS_MIGRATION),
         ("0011_payfast_claims", PAYFAST_CLAIMS_MIGRATION),
         ("0012_audit_events", AUDIT_EVENTS_MIGRATION),
+        ("0013_billing_state", BILLING_STATE_MIGRATION),
     ] {
         sqlx::raw_sql(sql)
             .execute(pool)

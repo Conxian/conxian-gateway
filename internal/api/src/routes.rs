@@ -105,8 +105,12 @@ pub async fn init_managed_store() -> Result<(), String> {
     )));
     crate::paystack_checkout::set_key_store(mor_key_store_from_env());
     crate::metered_charge_store::set_global(Some(std::sync::Arc::new(
-        crate::metered_charge_store::MeteredChargeStore::new(pool),
+        crate::metered_charge_store::MeteredChargeStore::new(pool.clone()),
     )));
+    // Durable, cross-replica billing state (rate locks + verify idempotency).
+    crate::billing_state::set_global(std::sync::Arc::new(
+        crate::billing_state::PostgresBillingState::new(pool),
+    ));
     Ok(())
 }
 
