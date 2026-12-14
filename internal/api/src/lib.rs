@@ -124,29 +124,37 @@ pub fn new_production_lightning_adapter() -> Arc<LightningAdapter> {
 /// pays a client-supplied invoice, so enabling NWC no longer enables the
 /// inverted fund-drain path (#874).
 fn new_lightning_adapter_for_nwc_uri(nwc_uri: Option<&str>) -> Arc<LightningAdapter> {
-    match nwc_uri.map(str::trim).filter(|uri| !uri.is_empty()) {
-        Some(uri) => match crate::nostr::NwcConnection::parse_uri(uri) {
-            Ok(connection) => {
-                let relays = connection.relay_list();
-                tracing::info!(
-                    relays = relays.len(),
-                    "Lightning settlement backend: NWC (Nostr Wallet Connect)"
-                );
-                Arc::new(LightningAdapter::new(Arc::new(
-                    crate::nwc_backend::NwcLightningBackend::new(connection),
-                )))
-            }
-            Err(e) => {
-                tracing::warn!(
-                    error = %e,
-                    "NWC_URI is set but invalid; using the fail-closed Lightning backend"
-                );
-                new_production_lightning_adapter()
-            }
-        },
+    match nwc_connection_from_uri(nwc_uri) {
+        Some(connection) => {
+            tracing::info!(
+                relays = connection.relay_list().len(),
+                "Lightning settlement backend: NWC (Nostr Wallet Connect)"
+            );
+            Arc::new(LightningAdapter::new(Arc::new(
+                crate::nwc_backend::NwcLightningBackend::new(connection),
+            )))
+        }
         None => {
             tracing::info!("Lightning settlement backend: fail-closed default (NWC_URI unset)");
             new_production_lightning_adapter()
+        }
+    }
+}
+
+/// Parse an `NWC_URI` value into a connection when it is a valid
+/// `nostr+walletconnect://` URI. Absent, blank, or malformed values return
+/// `None` so the caller keeps the fail-closed backend. Kept separate from the
+/// adapter builder so the selector is unit-testable without opening a relay.
+fn nwc_connection_from_uri(nwc_uri: Option<&str>) -> Option<crate::nostr::NwcConnection> {
+    let uri = nwc_uri.map(str::trim).filter(|uri| !uri.is_empty())?;
+    match crate::nostr::NwcConnection::parse_uri(uri) {
+        Ok(connection) => Some(connection),
+        Err(e) => {
+            tracing::warn!(
+                error = %e,
+                "NWC_URI is set but invalid; using the fail-closed Lightning backend"
+            );
+            None
         }
     }
 }
@@ -192,5 +200,28 @@ mod x402_nwc_activation_tests {
             adapter.issue_challenge("/settle", 1_000, 900).await,
             Err(LightningAdapterError::BackendUnavailable)
         ));
+    }
+
+    #[test]
+    fn valid_nwc_uri_selects_nwc_backend() {
+        // A well-formed URI (values from the `nwc` crate's documented example)
+        // must select the NWC backend, i.e. the selector returns a connection.
+        let uri = "nostr+walletconnect://\
+b889ff5b1513b641e2a139f661a661364979c5beee91842f8f0ef42ab558e9d4\
+?relay=wss%3A%2F%2Frelay.damus.io\
+&secret=71a8c14c1407c113601079c4302dab36460f0ccd0ad506f1f2dc73b5100e4f3c";
+        let connection = nwc_connection_from_uri(Some(uri)).expect("valid NWC URI selects NWC");
+        assert_eq!(
+            connection.pubkey,
+            "b889ff5b1513b641e2a139f661a661364979c5beee91842f8f0ef42ab558e9d4"
+        );
+        assert!(connection.relay.contains("relay.damus.io"));
+    }
+
+    #[test]
+    fn malformed_or_blank_nwc_uri_is_not_selected() {
+        assert!(nwc_connection_from_uri(Some("nostr+walletconnect://configured")).is_none());
+        assert!(nwc_connection_from_uri(Some("   ")).is_none());
+        assert!(nwc_connection_from_uri(None).is_none());
     }
 }
