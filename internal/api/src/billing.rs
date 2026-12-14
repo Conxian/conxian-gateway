@@ -251,6 +251,8 @@ pub enum BillingError {
     Quote(String),
     InvoiceExpired,
     ActivationUnavailable,
+    QuoteExpired,
+    AlreadyActivated,
     KeyMint(String),
     StrikeNotConfigured,
     InvalidInvoice(String),
@@ -285,6 +287,13 @@ impl fmt::Display for BillingError {
             Self::Quote(detail) => write!(f, "credit quote failed: {detail}"),
             Self::InvoiceExpired => write!(f, "invoice expired"),
             Self::ActivationUnavailable => write!(f, "subscription activation unavailable"),
+            Self::QuoteExpired => write!(f, "subscription quote expired; request a new invoice"),
+            Self::AlreadyActivated => {
+                write!(
+                    f,
+                    "invoice already activated; refusing a second credit grant"
+                )
+            }
             Self::KeyMint(detail) => write!(f, "key minting failed: {detail}"),
             Self::StrikeNotConfigured => {
                 write!(f, "Strike invoice backend not configured (fail-closed)")
@@ -704,6 +713,9 @@ pub struct LightningSubscriptionService<B, M, T, C> {
     /// Written when the invoice is created so a later rate move cannot
     /// invalidate a paid invoice.
     locks: QuoteLocks,
+    /// Invoice ids already activated. A settled invoice activates exactly once,
+    /// so a replayed verify cannot double-grant credits or mint a second key.
+    activated: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -711,6 +723,9 @@ struct LockedQuote {
     plan_id: &'static str,
     monthly_sats: u64,
     term: Term,
+    /// Unix seconds when this lock is void. Bound to the invoice's own expiry,
+    /// so the advertised quote TTL is enforced rather than implied.
+    expires_at: u64,
 }
 
 impl<B, M, T, C> LightningSubscriptionService<B, M, T, C>
@@ -728,6 +743,7 @@ where
             credits,
             pricing: PricingMode::Legacy,
             locks: std::sync::Arc::default(),
+            activated: std::sync::Arc::default(),
         }
     }
 
@@ -802,6 +818,7 @@ where
         plan: SubscriptionPlan,
         term: Term,
         quote: &PrepayQuote,
+        expires_at: u64,
     ) -> Result<(), BillingError> {
         let mut locks = self
             .locks
@@ -813,6 +830,7 @@ where
                 plan_id: plan.id,
                 monthly_sats: quote.monthly_sats,
                 term,
+                expires_at,
             },
         );
         Ok(())
@@ -824,13 +842,20 @@ where
         plan: SubscriptionPlan,
         term: Term,
     ) -> Result<Option<u64>, BillingError> {
-        let locks = self
+        let now = now_secs();
+        let mut locks = self
             .locks
             .lock()
             .map_err(|_| BillingError::Quote("rate lock store poisoned".into()))?;
-        let Some(lock) = locks.get(invoice_id) else {
+        let Some(lock) = locks.get(invoice_id).copied() else {
             return Ok(None);
         };
+        if now >= lock.expires_at {
+            // The advertised quote TTL is authoritative: a lock past the
+            // invoice lifetime is void, so the client must re-subscribe.
+            locks.remove(invoice_id);
+            return Err(BillingError::QuoteExpired);
+        }
         if lock.plan_id != plan.id || lock.term != term {
             return Err(BillingError::InvalidInvoice(
                 "verify plan/term does not match the locked invoice".into(),
@@ -861,7 +886,7 @@ where
                 "invoice amount is zero".into(),
             ));
         }
-        self.lock_quote(&invoice.invoice_id, plan, term, &quote)?;
+        self.lock_quote(&invoice.invoice_id, plan, term, &quote, invoice.expires_at)?;
         Ok(SubscribeInvoice {
             invoice_id: invoice.invoice_id,
             payment_request: invoice.payment_request,
@@ -897,20 +922,44 @@ where
         if !settled {
             return Err(BillingError::NotSettled);
         }
+        // Reserve the invoice before any credit mutation so a replay (or a
+        // concurrent duplicate) cannot double-grant. The reservation is rolled
+        // back only if the grant itself fails, so a transient error is retryable.
+        {
+            let mut activated = self
+                .activated
+                .lock()
+                .map_err(|_| BillingError::Quote("activation store poisoned".into()))?;
+            if !activated.insert(invoice_id.to_string()) {
+                return Err(BillingError::AlreadyActivated);
+            }
+        }
         let expires_at = now_secs() + DEFAULT_PERIOD_SECONDS;
-        self.credits
-            .grant(
-                tenant_id,
-                &quote,
-                now_secs() + credit_expiry_seconds(customer_type),
-                customer_type,
-            )
-            .map_err(BillingError::Quote)?;
+        if let Err(e) = self.credits.grant(
+            tenant_id,
+            &quote,
+            now_secs() + credit_expiry_seconds(customer_type),
+            customer_type,
+        ) {
+            // The grant did not apply; release the reservation so the client
+            // can retry the same settled invoice.
+            if let Ok(mut activated) = self.activated.lock() {
+                activated.remove(invoice_id);
+            }
+            return Err(BillingError::Quote(e));
+        }
+        // From here the invoice is consumed. A key-mint failure leaves the
+        // credits granted and the invoice reserved: retrying must not grant a
+        // second time, so we fail closed and let the operator re-mint.
         let api_key = self
             .minter
             .mint(tenant_id, plan.tier, expires_at)
             .await
             .map_err(|e| BillingError::KeyMint(e.to_string()))?;
+        // Best-effort cleanup of the now-consumed rate lock.
+        if let Ok(mut locks) = self.locks.lock() {
+            locks.remove(invoice_id);
+        }
         let jwt = self.issuer.issue(tenant_id, plan.tier, expires_at);
         Ok(SubscriptionActivation {
             api_key,
@@ -1172,13 +1221,14 @@ pub(crate) async fn verify_handler(
         .verify(plan, &req.tenant_id, &req.invoice_id, term, customer_type)
         .await
         .map_err(|e| {
-            let status = if matches!(
-                e,
-                BillingError::ActivationUnavailable | BillingError::PricingUnavailable
-            ) {
-                axum::http::StatusCode::SERVICE_UNAVAILABLE
-            } else {
-                axum::http::StatusCode::PAYMENT_REQUIRED
+            let status = match &e {
+                BillingError::ActivationUnavailable | BillingError::PricingUnavailable => {
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE
+                }
+                BillingError::QuoteExpired | BillingError::AlreadyActivated => {
+                    axum::http::StatusCode::CONFLICT
+                }
+                _ => axum::http::StatusCode::PAYMENT_REQUIRED,
             };
             (status, e.to_string())
         })?;
@@ -1896,5 +1946,68 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, BillingError::InvalidInvoice(_)));
+    }
+
+    // -- rate-lock TTL and per-invoice idempotency (gateway#1242) ------------
+
+    #[tokio::test]
+    async fn verify_is_idempotent_per_invoice() {
+        let s = svc(true, PLAN_PRO_AMOUNT_SATS);
+        s.subscribe(PLAN_PRO, "tenant-idem", Term::Monthly)
+            .await
+            .unwrap();
+        let first = s
+            .verify(
+                PLAN_PRO,
+                "tenant-idem",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.tier, PLAN_PRO.tier);
+        let balance_after_first = s.balance("tenant-idem");
+        assert!(balance_after_first > 0);
+
+        // A replayed verify of the same settled invoice must not grant again.
+        let err = s
+            .verify(
+                PLAN_PRO,
+                "tenant-idem",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err, BillingError::AlreadyActivated);
+        assert_eq!(s.balance("tenant-idem"), balance_after_first);
+    }
+
+    #[tokio::test]
+    async fn expired_rate_lock_is_rejected() {
+        let s = svc(true, PLAN_PRO_AMOUNT_SATS);
+        s.subscribe(PLAN_PRO, "tenant-exp", Term::Monthly)
+            .await
+            .unwrap();
+        // Force the lock past the invoice lifetime it was bound to.
+        {
+            let mut locks = s.locks.lock().unwrap();
+            let lock = locks.get_mut("inv_1").expect("lock present");
+            lock.expires_at = now_secs().saturating_sub(1);
+        }
+        let err = s
+            .verify(
+                PLAN_PRO,
+                "tenant-exp",
+                "inv_1",
+                Term::Monthly,
+                CustomerType::Consumer,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err, BillingError::QuoteExpired);
+        assert_eq!(s.balance("tenant-exp"), 0);
     }
 }
