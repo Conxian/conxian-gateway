@@ -10,6 +10,7 @@ pub mod admin;
 pub mod audit;
 pub mod auth;
 pub mod billing;
+pub mod billing_state;
 pub mod billing_strike;
 pub mod camt;
 pub mod capabilities;
