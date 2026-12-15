@@ -1,0 +1,23 @@
+name: Auto-Backmerge
+
+# Reconciles main -> staged -> dev after a promotion so the invariant
+# `main ⊆ staged ⊆ dev` holds again. Delegates to the reusable workflow in
+# Conxian/.github. Loop-safe: backmerge PRs carry only merge commits, so the
+# auto-promotion window is empty and it does not re-promote.
+#
+# Created by an AI agent (OpenHands) on behalf of the operator.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  backmerge:
+    uses: Conxian/.github/.github/workflows/auto-backmerge.yml@12ce1544c9d32115d711ff0cfe2fdf7eb8860f51 # reusable Auto-Backmerge
+    secrets:
+      ORG_RECONCILE_PAT: ${{ secrets.ORG_RECONCILE_PAT }}
