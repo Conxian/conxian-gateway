@@ -242,9 +242,10 @@
     "ecdsa": {
       "allowed": [
         "0.16.9",
-        "0.17.0"
+        "0.17.0",
+        "0.17.1"
       ],
-      "default": "0.17.0",
+      "default": "0.17.1",
       "reason": "crypto boundary; a parent crate pins this major",
       "removal": "remove when the parent upgrades to the default"
     },
