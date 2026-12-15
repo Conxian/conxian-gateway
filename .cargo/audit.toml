@@ -11,10 +11,6 @@ stale = false
 # Ignore crypto-bigint 0.5.5 (RUSTSEC-2026-0387): deep transitive dep
 # (bitcoin 0.32 -> k256/ecdsa 0.13 -> elliptic-curve 0.13 -> crypto-bigint 0.5).
 # Fixing it requires the deferred bitcoin 0.32->0.33 crate upgrade (#318).
-# Ignore chrono 0.4.45 (RUSTSEC-2026-0675): "chrono is unmaintained" (warning
-# only, no known vulnerability). chrono is a direct dependency of most workspace
-# crates and transitive via rgb-std/bp-consensus; migrating to a maintained crate
-# (e.g. `time`) is tracked for the 2027 dependency sweep.
 ignore = [
     "RUSTSEC-2025-0055",
     "RUSTSEC-2024-0388",
@@ -24,5 +20,4 @@ ignore = [
     "RUSTSEC-2026-0099",
     "RUSTSEC-2026-0220",
     "RUSTSEC-2026-0387",
-    "RUSTSEC-2026-0675",
 ]
