@@ -239,13 +239,22 @@ def main() -> int:
             f"customer key HTTP {code}",
         )
 
-        for route in ("/api/v1/agent/account", "/api/v1/chains/list"):
-            rc, rb = gw("GET", route, token=api_key)
-            record(
-                f"minted key authenticates {route}",
-                rc == 200,
-                f"HTTP {rc} {str(rb)[:90]}",
-            )
+        rc, rb = gw("GET", "/api/v1/agent/account", token=api_key)
+        record(
+            "minted key authenticates /api/v1/agent/account",
+            rc == 200,
+            f"HTTP {rc} {str(rb)[:90]}",
+        )
+
+        # /chains/list requires read:settlement (auth.rs required_scope_for_request).
+        # A customer agent key carries no scopes, so rejection is the correct
+        # outcome: it proves the paid tier cannot reach the settlement surface.
+        rc, rb = gw("GET", "/api/v1/chains/list", token=api_key)
+        record(
+            "customer key is denied /api/v1/chains/list (read:settlement)",
+            rc in (401, 403),
+            f"HTTP {rc} {str(rb)[:90]}",
+        )
 
         admin_code, admin_body = gw(
             "GET", f"/api/v1/billing/metered/{TENANT}", token="acceptance-api-token"
