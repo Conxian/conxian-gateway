@@ -1,2 +1,3 @@
-
-scripts/acceptance/money_path_smoke.py:stripe-access-token:155
+# No line-number fingerprints here. The acceptance harness passes a value that
+# matches no credential rule, so there is nothing to pin. Pinning a line number
+# silently stops working the moment the file is edited above the finding.

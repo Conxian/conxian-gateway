@@ -158,7 +158,7 @@ def main() -> int:
             "PORT": str(GW_PORT),
             "MOR_WEBHOOK_DATABASE_URL": DB_URL,
             "PAYSTACK_CHECKOUT_ENABLED": "1",
-            "PAYSTACK_SECRET_KEY": "sk_test_acceptance",
+            "PAYSTACK_SECRET_KEY": "acceptance-fixture-not-a-real-key",
             "PAYSTACK_API_BASE": f"http://127.0.0.1:{STUB_PORT}",
             "PAYSTACK_AMOUNT_MINOR": str(AMOUNT_MINOR),
             "PAYSTACK_CALLBACK_URL": "http://127.0.0.1:3000/return",
