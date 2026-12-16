@@ -377,14 +377,16 @@ jobs:
           fi
 
           # Drive the PR to merge using GitHub's own merge endpoint as the
-          # authority. `gh pr merge --admin` still enforces the required status
+          # CORRECTION 2026-12-16: --admin skips required status checks as well as
+          # review. Measured on conxian-business#2764: merged 5s after creation
+          # with five required checks still queued. Never use it.
           # checks (admin bypasses only the review requirement), so it can never
           # merge while a check is red. Retry until it succeeds, abort early if a
           # check is failing, and give up after ~25 minutes (covers slow CodeQL).
           SUBJECT="PROMOTION:${SOURCE}->${TARGET} (#${PR_NUMBER})"
-          echo "::notice::Driving promotion PR #${PR_NUMBER} to merge (checks enforced by GitHub; --admin bypasses review only)..."
+          echo "::notice::Driving promotion PR #${PR_NUMBER} to merge (checks enforced by GitHub; checks enforced by GitHub)..."
           for attempt in $(seq 1 50); do
-            if gh pr merge "$PR_NUMBER" --repo "${{ github.repository }}" --merge --admin --subject "$SUBJECT" 2>/tmp/promo-merge.err; then
+            if gh pr merge "$PR_NUMBER" --repo "${{ github.repository }}" --merge --auto --subject "$SUBJECT" 2>/tmp/promo-merge.err; then
               echo "::notice::Merged promotion PR #${PR_NUMBER} (${SOURCE}->${TARGET})."
               exit 0
             fi
