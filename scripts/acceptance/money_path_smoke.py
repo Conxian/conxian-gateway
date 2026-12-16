@@ -224,12 +224,14 @@ def main() -> int:
 
         api_key = claim.get("api_key") if isinstance(claim, dict) else None
         if os.environ.get("ACCEPT_DEBUG") and api_key:
-            import hashlib
-            h = hashlib.sha256(api_key.encode()).hexdigest()
-            print(f"    key prefix={api_key[:14]!r} len={len(api_key)} sha256={h[:20]}")
-            print("    db rows:", psql(
-                f"select api_key_hash || '|' || status from managed_api_keys "
-                f"where tenant_id='{TENANT}'"))
+            # Report shape only. A 14-character prefix of a live key is still a
+            # credential, and a fast hash of a high-entropy token is not safe
+            # password storage, so neither the key nor its digest is printed.
+            stored = psql(
+                f"select coalesce(length(api_key_hash), 0) || '|' || status "
+                f"from managed_api_keys where tenant_id='{TENANT}'"
+            )
+            print(f"    stored hash_len|status={stored}")
         code, meter_body = gw(
             "GET", f"/api/v1/billing/metered/{TENANT}", token=api_key
         )
