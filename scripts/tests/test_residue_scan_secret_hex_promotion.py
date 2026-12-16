@@ -102,5 +102,35 @@ class SecretShapedHexTests(unittest.TestCase):
         self.assertTrue(names.get("secret-shaped-hex"))
 
 
+class AcceptedFindingsTests(unittest.TestCase):
+    """The allowlist must stay narrow: it may not excuse the same rule elsewhere."""
+
+    ACCEPTANCE_PATH = "scripts/acceptance/money_path_smoke.py"
+    # The line that actually trips ``hardcoded-secret``: a standalone ``token=``
+    # keyword, unlike ``API_TOKEN`` where ``_`` removes the word boundary.
+    FIXTURE_LINE = (
+        '            "GET", f"/api/v1/billing/metered/{TENANT}", token="acceptance-api-token"'
+    )
+
+    def test_known_fixture_token_is_allowed(self) -> None:
+        tmp, base, head = make_repo(
+            {"README.md": "base\n"}, {self.ACCEPTANCE_PATH: self.FIXTURE_LINE + "\n"}
+        )
+        self.assertEqual([f.rule for f in residue.scan(base, head, cwd=tmp).blocking], [])
+
+    def test_same_line_in_another_path_still_blocks(self) -> None:
+        tmp, base, head = make_repo(
+            {"README.md": "base\n"}, {"internal/api/src/config.rs": self.FIXTURE_LINE + "\n"}
+        )
+        self.assertIn("hardcoded-secret", [f.rule for f in residue.scan(base, head, cwd=tmp).blocking])
+
+    def test_different_secret_in_the_same_path_still_blocks(self) -> None:
+        line = '            "GET", f"/api/v1/billing/metered/{TENANT}", token="other-real-token"'
+        tmp, base, head = make_repo(
+            {"README.md": "base\n"}, {self.ACCEPTANCE_PATH: line + "\n"}
+        )
+        self.assertIn("hardcoded-secret", [f.rule for f in residue.scan(base, head, cwd=tmp).blocking])
+
+
 if __name__ == "__main__":
     unittest.main()
