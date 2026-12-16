@@ -1,0 +1,101 @@
+name: Money path acceptance
+
+# Proves the revenue path end to end against a real binary and a real
+# PostgreSQL: checkout -> provider verify -> claim -> managed key persisted ->
+# metered usage. The payment provider is stubbed via PAYSTACK_API_BASE, so no
+# merchant account, no live credential and no money is involved.
+#
+# This is the job that stops the money path regressing. It is deliberately not
+# a unit test: it boots the gateway, drives HTTP, and asserts on rows in the
+# database.
+
+on:
+  pull_request:
+    branches: [main, staged, dev]
+    paths:
+      - 'internal/api/src/billing.rs'
+      - 'internal/api/src/mor_webhook_store.rs'
+      - 'internal/api/src/routes.rs'
+      - 'internal/api/src/managed_keys.rs'
+      - 'scripts/acceptance/**'
+      - 'migrations/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/money-path-acceptance.yml'
+  push:
+    branches: [main, staged, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # Local, trust-authenticated disposable fixture; no credential is required.
+  MOR_WEBHOOK_DATABASE_URL: postgres://gw_mp@127.0.0.1:5432/gw_mp_test
+  PSQL_CMD: psql -h 127.0.0.1 -p 5432 -U gw_mp -d gw_mp_test
+
+jobs:
+  money-path:
+    name: Money path (checkout -> claim -> key -> API)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:19@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60
+        env:
+          POSTGRES_USER: gw_mp
+          POSTGRES_DB: gw_mp_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gw_mp -d gw_mp_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100.0"
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Confirm the disposable fixture is reachable
+        run: |
+          for attempt in $(seq 1 10); do
+            if pg_isready -h 127.0.0.1 -p 5432 -U gw_mp -d gw_mp_test; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "PostgreSQL fixture did not become ready" >&2
+          exit 1
+
+      - name: Build the gateway binary
+        run: cargo build --locked --bin gateway
+
+      - name: Run the money-path acceptance harness
+        run: python3 scripts/acceptance/money_path_smoke.py
+
+      - name: Show the gateway log on failure
+        if: failure()
+        run: |
+          echo "=== gateway log ==="
+          cat /tmp/gateway-acceptance.log 2>/dev/null || echo "no gateway log"

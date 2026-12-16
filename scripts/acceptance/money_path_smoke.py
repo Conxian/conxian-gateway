@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -35,6 +36,9 @@ DB_URL = os.environ.get(
     "MOR_WEBHOOK_DATABASE_URL", "postgres://postgres:accept@127.0.0.1:5433/conxian"
 )
 PG_CONTAINER = os.environ.get("PG_CONTAINER", "pg-accept")
+# Set in CI to query a service container directly, e.g.
+# "psql -h 127.0.0.1 -p 5432 -U gw_mp -d gw_mp_test".
+PSQL_CMD = os.environ.get("PSQL_CMD", "")
 GATEWAY_BIN = os.environ.get("GATEWAY_BIN", "target/debug/gateway")
 
 results: list[tuple[str, bool, str]] = []
@@ -117,14 +121,16 @@ def gw(method: str, path: str, payload=None, token=None):
 
 
 def psql(sql: str) -> str:
-    proc = subprocess.run(
-        [
+    # PSQL_CMD lets CI talk to a service container over TCP; without it the
+    # local default is a docker exec into PG_CONTAINER.
+    if PSQL_CMD:
+        cmd = shlex.split(PSQL_CMD) + ["-tAc", sql]
+    else:
+        cmd = [
             "sudo", "-n", "docker", "exec", PG_CONTAINER, "psql",
             "-U", "postgres", "-d", "conxian", "-tAc", sql,
-        ],
-        capture_output=True,
-        text=True,
-    )
+        ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip()[:300])
     return proc.stdout.strip()
