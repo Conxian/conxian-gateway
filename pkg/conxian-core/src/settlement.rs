@@ -221,7 +221,7 @@ pub struct SettlementIdentifiers {
 pub struct IndustrialIntent {
     pub sector: String,
     pub project_id: String,
-    pub x402_payment_required: bool,
+    pub l402_payment_required: bool,
     pub invoice_id: Option<String>,
     pub device_id: Option<String>,
 }

@@ -189,7 +189,7 @@ pub struct TenantLimits {
 /// x402 per-call amount, so the advertised price cannot drift from the charged
 /// amount.
 pub fn limits_for_tier(tier: &str) -> Option<TenantLimits> {
-    let per_call = crate::x402::X402_PER_CALL_SATOSHI;
+    let per_call = crate::l402_lightning::L402_PER_CALL_SATOSHI;
     let limits = match tier {
         "sandbox" => TenantLimits {
             tier: "sandbox".to_string(),

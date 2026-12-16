@@ -1891,7 +1891,7 @@ async fn test_x402_middleware_rejection_issues_server_invoice() {
     assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
     let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-    assert_eq!(body["code"], "x402_required");
+    assert_eq!(body["code"], "l402_required");
     assert_eq!(body["amount_satoshi"], 1000);
     assert!(body["challenge"].as_str().is_some_and(|c| !c.is_empty()));
     assert!(body["invoice"].as_str().is_some_and(|i| !i.is_empty()));
@@ -1919,7 +1919,7 @@ async fn test_x402_middleware_rejects_client_supplied_invoice() {
     assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED);
     let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
-    assert_eq!(body["code"], "x402_unknown_challenge");
+    assert_eq!(body["code"], "l402_unknown_challenge");
 }
 
 /// A backend that issues a fixed invoice and reports a fixed settlement state,
@@ -2022,7 +2022,7 @@ async fn test_x402_settled_server_issued_challenge_is_served() {
 async fn test_x402_unsettled_invoice_is_not_served() {
     let (status, body) = issue_and_pay(false, Some(0)).await;
     assert_eq!(status, StatusCode::PAYMENT_REQUIRED);
-    assert_eq!(body["code"], "x402_invoice_not_settled");
+    assert_eq!(body["code"], "l402_invoice_not_settled");
 }
 
 #[tokio::test]
