@@ -174,11 +174,14 @@ fn openapi_document() -> Value {
             ]
         },
         "x-conxian-registered": {
-            "note": "Mounted but not part of the live public rail. Card checkout is registered and awaiting provider verification; ALEX and Bitflow execution remain stably disabled. These operations are not advertised in `paths` until the rail is live.",
+            "note": "Mounted but not part of the live public rail. Both card rails are fail-closed behind a feature flag and their own credentials, so they are registered rather than published; ALEX and Bitflow execution remain stably disabled. These operations are not advertised in `paths` until the rail is live. Every mounted operation is in exactly one of `paths`, `x-conxian-gated`, `x-conxian-registered` or scripts/openapi_internal_routes.json, and scripts/openapi_route_inventory.py --check fails when one is in none.",
             "operations": [
-                { "method": "post", "path": "/api/v1/billing/paystack/checkout", "operationId": "paystackCheckout", "status": "registered, awaiting verification" },
-                { "method": "post", "path": "/api/v1/billing/paystack/claim", "operationId": "paystackClaim", "status": "registered, awaiting verification" },
-                { "method": "post", "path": "/api/v1/billing/paystack/recover", "operationId": "paystackRecover", "status": "registered, awaiting verification" }
+                { "method": "post", "path": "/api/v1/billing/paystack/checkout", "operationId": "paystackCheckout", "status": "registered, awaiting live-key verification" },
+                { "method": "post", "path": "/api/v1/billing/paystack/claim", "operationId": "paystackClaim", "status": "registered, awaiting live-key verification" },
+                { "method": "post", "path": "/api/v1/billing/paystack/recover", "operationId": "paystackRecover", "status": "registered, awaiting live-key verification" },
+                { "method": "post", "path": "/api/v1/billing/payfast/checkout", "operationId": "payfastCheckout", "status": "registered, awaiting merchant credentials" },
+                { "method": "post", "path": "/api/v1/billing/payfast/claim", "operationId": "payfastClaim", "status": "registered, awaiting merchant credentials" },
+                { "method": "post", "path": "/api/v1/billing/payfast/itn", "operationId": "payfastItn", "status": "registered, awaiting merchant credentials" }
             ]
         }
     });
@@ -383,6 +386,11 @@ mod tests {
         assert!(!paths.contains_key("/api/v1/billing/paystack/checkout"));
         assert!(!paths.contains_key("/api/v1/billing/paystack/claim"));
         assert!(!paths.contains_key("/api/v1/billing/paystack/recover"));
+        // The Payfast rail is mounted on the public router under the same
+        // fail-closed shape, so it is registered too rather than published.
+        assert!(!paths.contains_key("/api/v1/billing/payfast/checkout"));
+        assert!(!paths.contains_key("/api/v1/billing/payfast/claim"));
+        assert!(!paths.contains_key("/api/v1/billing/payfast/itn"));
         // Agent-surface routes mounted from the shared registry.
         assert!(paths.contains_key("/api/v1/agent/account"));
         assert!(paths.contains_key("/api/v1/agent/keys/rotate"));
@@ -408,9 +416,10 @@ mod tests {
         let registered = doc["x-conxian-registered"]["operations"]
             .as_array()
             .expect("registered operations");
-        // 3 paystack (hand-declared) + ALEX/Bitflow swap + the tenant key
-        // rotation alias, all registered but not published.
-        assert_eq!(registered.len(), 6);
+        // 3 paystack + 3 payfast (both card rails fail closed behind their own
+        // flag and credentials) + ALEX/Bitflow swap + the tenant key rotation
+        // alias, all registered but not published.
+        assert_eq!(registered.len(), 9);
         // Every referenced schema resolves.
         let schemas = doc["components"]["schemas"].as_object().unwrap();
         assert!(schemas.contains_key("Health"));

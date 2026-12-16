@@ -22,6 +22,7 @@ ROUTES_PATH = ROOT / "internal/api/src/routes.rs"
 DISCOVERY_PATH = ROOT / "internal/api/src/discovery.rs"
 REGISTRY_PATH = ROOT / "internal/api/src/route_registry.rs"
 OUTPUT_PATH = ROOT / "docs/openapi-route-inventory.json"
+INTERNAL_PATH = ROOT / "scripts/openapi_internal_routes.json"
 
 LET_RE = re.compile(r"^\s{4}let\s+(\w+)\s*=\s*Router::new\(\)", re.MULTILINE)
 ROUTE_RE = re.compile(r'\.route\(\s*"([^"]+)"\s*,')
@@ -157,6 +158,17 @@ def registry_operations() -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     return published, registered
 
 
+def internal_operations() -> set[tuple[str, str]]:
+    """Mounted operator/device/process endpoints that are deliberately absent
+    from the served catalog. They are still classified, so a route that is in
+    none of the four sets is a real gap rather than an unremarked one."""
+    document = json.loads(INTERNAL_PATH.read_text())
+    return {
+        (relative(operation["path"]), operation["method"].lower())
+        for operation in document["classes"]["internal"]["operations"]
+    }
+
+
 def build_inventory() -> dict:
     routes, nests = router_routes(ROUTES_PATH.read_text())
     registry_published, registry_registered = registry_operations()
@@ -171,7 +183,8 @@ def build_inventory() -> dict:
         declared_operations(discovery_source, "x-conxian-registered", None)
         | registry_registered
     )
-    declared = gated | registered
+    internal = internal_operations()
+    declared = gated | registered | internal
 
     mounted = {(route["path"], route["method"]) for route in routes}
     published_set = {
@@ -206,6 +219,7 @@ def build_inventory() -> dict:
             "published_not_mounted": len(published_not_mounted),
             "gated_operations": len(gated),
             "registered_not_live": len(registered),
+            "internal_operations": len(internal),
             "mounted_not_published": len(unpublished),
         },
         "nests": nests,
@@ -217,6 +231,9 @@ def build_inventory() -> dict:
         ],
         "registered_not_live": [
             {"path": path, "method": method} for path, method in sorted(registered)
+        ],
+        "internal_operations": [
+            {"path": path, "method": method} for path, method in sorted(internal)
         ],
         "mounted_not_published": sorted(
             unpublished, key=lambda item: (item["router"], item["path"], item["method"])
@@ -251,6 +268,22 @@ def main() -> int:
                 f"{inventory['published_not_mounted']}",
                 file=sys.stderr,
             )
+            return 1
+        unclassified = inventory["mounted_not_published"]
+        if unclassified:
+            print(
+                f"{len(unclassified)} mounted operation(s) are in no published "
+                "class. Publish them in `paths`, or declare them in "
+                "`x-conxian-gated`, `x-conxian-registered` or "
+                "scripts/openapi_internal_routes.json:",
+                file=sys.stderr,
+            )
+            for item in unclassified:
+                print(
+                    f"  {item['method'].upper()} /api/v1{item['path']} "
+                    f"({item['router']})",
+                    file=sys.stderr,
+                )
             return 1
         print(
             "openapi route inventory ok: "
