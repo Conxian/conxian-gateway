@@ -176,9 +176,11 @@ impl LightningBackend for NwcLightningBackend {
 mod tests {
     use super::*;
 
-    // Values from the `nwc` crate's own documented example URI.
-    const VALID_PUBKEY: &str = "b889ff5b1513b641e2a139f661a661364979c5beee91842f8f0ef42ab558e9d4";
-    const VALID_SECRET: &str = "71a8c14c1407c113601079c4302dab36460f0ccd0ad506f1f2dc73b5100e4f3c";
+    // Deterministic secp256k1 test vector: scalar 1 and its x-only public key (the
+    // curve generator). Synthetic on purpose - no published private key, including
+    // the NIP-47 example connection string, appears in this repository.
+    const VALID_PUBKEY: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    const VALID_SECRET: &str = "0000000000000000000000000000000000000000000000000000000000000001";
 
     fn connection(relay: &str, secret: &str) -> NwcConnection {
         NwcConnection {

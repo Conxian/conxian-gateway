@@ -5,12 +5,14 @@ on:
     branches: [dev, staged, main]
     paths:
       - 'scripts/branch_promotion_policy.py'
+      - 'scripts/residue_scan.py'
       - 'scripts/tests/*promotion*.py'
       - '.github/workflows/*promotion*'
   push:
     branches: [dev, staged, main]
     paths:
       - 'scripts/branch_promotion_policy.py'
+      - 'scripts/residue_scan.py'
       - 'scripts/tests/*promotion*.py'
       - '.github/workflows/*promotion*'
 
