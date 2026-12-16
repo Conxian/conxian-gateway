@@ -1,0 +1,415 @@
+{
+  "note": "Every mounted operation must appear in exactly one published class: `paths` in discovery.rs, `x-conxian-gated`, `x-conxian-registered`, or this file. These are operator-only, device-facing and process endpoints: reachable, authenticated, and deliberately absent from the served catalog so the public contract does not advertise them. scripts/openapi_route_inventory.py --check fails when a mounted route is in none of the four.",
+  "classes": {
+    "internal": {
+      "reason": {
+        "admin_routes": "operator decision endpoints (governance, release approval)",
+        "managed_routes": "provider webhooks and device state/report endpoints",
+        "private_routes": "tenant-scoped operations behind M2M or tenant auth",
+        "root": "process endpoints (metrics, the spec itself)"
+      },
+      "operations": [
+        {
+          "path": "/a2p/otp",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/a2p/verify",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/billing/invoice/charge-cycle",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/billing/invoice/charge/{}",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/billing/metered/{}",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/billing/mor/webhook",
+          "method": "post",
+          "router": "managed_routes"
+        },
+        {
+          "path": "/billing/usage/{}",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/bitcoin/core/shadow-observation",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/bitcoin/mempool/telemetry",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/bounties/payouts/toggle",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/canton/cbtc/verify",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/canton/state/translate",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ccip/route",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/chains/{}/height",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/chains/{}/prepare",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/chains/{}/verify",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/compliance/zk-kyc",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/devices/{}/desired-state",
+          "method": "get",
+          "router": "managed_routes"
+        },
+        {
+          "path": "/devices/{}/desired-state",
+          "method": "post",
+          "router": "managed_routes"
+        },
+        {
+          "path": "/devices/{}/report",
+          "method": "post",
+          "router": "managed_routes"
+        },
+        {
+          "path": "/dlc/bond",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/dlc/cet",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/erp/sync",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/fdc3/payment",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/fiat/session",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/fiat/webhook",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/governance/decision",
+          "method": "post",
+          "router": "admin_routes"
+        },
+        {
+          "path": "/handoff/status",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/handoff/update",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/identity/exchange",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/identity/resolve",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/identity/resolve/machine",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/brics",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/cips",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/edi",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/fdc3/payment",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/invoice",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/iso20022",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/kyc",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/mbridge",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/pain001",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/papss",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/pos",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/ingress/spfs",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/invoicing/ubl",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/iso20022/camt053/generate",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/iso20022/camt054/generate",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/iso20022/pacs008",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/iso20022/pacs009",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/iso20022/pain001",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/iso20022/payment",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/liquidity/lease/policy",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/liquidity/lease/quote",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/liquidity/snapshot",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/m2m/settle",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/metrics",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/metrics",
+          "method": "get",
+          "router": "root"
+        },
+        {
+          "path": "/modules",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/modules/{}",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/musig2/aggregate-keys",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/musig2/aggregate-signatures",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/openapi.json",
+          "method": "get",
+          "router": "root"
+        },
+        {
+          "path": "/pos/event",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/pos/offline",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/pos/sync",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/rails/health",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/releases/decision",
+          "method": "post",
+          "router": "admin_routes"
+        },
+        {
+          "path": "/releases/request-approval",
+          "method": "post",
+          "router": "admin_routes"
+        },
+        {
+          "path": "/settle",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/settlement/brics",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/settlement/cips",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/settlement/mbridge",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/settlement/papss",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/settlement/spfs",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/settlements/external",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/state",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/supply/edi",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/treasury/syi",
+          "method": "get",
+          "router": "private_routes"
+        },
+        {
+          "path": "/verify",
+          "method": "post",
+          "router": "private_routes"
+        },
+        {
+          "path": "/verify/worldcoin",
+          "method": "post",
+          "router": "private_routes"
+        }
+      ]
+    }
+  }
+}
