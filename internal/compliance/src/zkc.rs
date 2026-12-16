@@ -452,7 +452,7 @@ impl ZkcVerifier {
                 industrial_intent: conxian_core::IndustrialIntent {
                     sector: "LOGISTICS_SUPPLY".to_string(),
                     project_id: payload.po_number.clone(),
-                    x402_payment_required: false,
+                    l402_payment_required: false,
                     invoice_id: None,
                     device_id: None,
                 },
@@ -523,7 +523,7 @@ impl ZkcVerifier {
                 industrial_intent: conxian_core::IndustrialIntent {
                     sector: "SME_INVOICING".to_string(),
                     project_id: payload.invoice_id.clone(),
-                    x402_payment_required: false,
+                    l402_payment_required: false,
                     invoice_id: Some(payload.invoice_id.clone()),
                     device_id: None,
                 },

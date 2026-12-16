@@ -23,22 +23,22 @@ use tracing::{info, warn};
 pub const PAYMENT_REQUIRED_HEADER: &str = "payment-required";
 pub const PAYMENT_SIGNATURE_HEADER: &str = "payment-signature";
 
-/// Canonical per-call x402 price, in satoshi. Single source of truth: the
+/// Canonical per-call L402 price, in satoshi. Single source of truth: the
 /// payment challenge, the payload parser and the `/.well-known/x402` discovery
 /// document all read this constant, so the advertised price and the charged
 /// price cannot drift.
-pub const X402_PER_CALL_SATOSHI: u128 = 1000;
+pub const L402_PER_CALL_SATOSHI: u128 = 1000;
 
-/// Canonical x402 settlement asset for the per-call price.
-pub const X402_ASSET: &str = "sBTC";
+/// Canonical L402 settlement asset for the per-call price.
+pub const L402_ASSET: &str = "sBTC";
 
-/// Seconds a server-issued x402 challenge (and its invoice) stays valid before
+/// Seconds a server-issued L402 challenge (and its invoice) stays valid before
 /// the client must request a new one.
-pub const X402_CHALLENGE_EXPIRY_SECONDS: u64 = 900;
+pub const L402_CHALLENGE_EXPIRY_SECONDS: u64 = 900;
 
-/// Routes that require an x402 payment. Kept as one list so the middleware and
+/// Routes that require an L402 payment. Kept as one list so the middleware and
 /// the discovery document describe the same payable surface.
-pub const X402_PROTECTED_SUFFIXES: &[&str] = &[
+pub const L402_PROTECTED_SUFFIXES: &[&str] = &[
     "/settle",
     "/ingress/iso20022",
     "/ingress/pain001",
@@ -54,10 +54,10 @@ const PAYMENT_REQUIRED_ALIASES: &[&str] = &[
 ];
 const PAYMENT_SIGNATURE_ALIASES: &[&str] = &[PAYMENT_SIGNATURE_HEADER, "x-payment"];
 
-/// Build the x402 v2 `PaymentRequired` object as base64, for the standard
+/// Build the `PaymentRequired` object as base64, for the standard
 /// `PAYMENT-REQUIRED` response header. The gateway's Lightning rail advertises a
 /// single accepted term (the server-issued Lightning invoice) so a conformant
-/// x402/a2a-x402 client can parse the demand without the custom JSON body.
+/// L402 client can parse the demand without the custom JSON body.
 #[allow(clippy::too_many_arguments)]
 fn payment_required_v2(
     challenge: &str,
@@ -85,7 +85,7 @@ fn payment_required_v2(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct X402PaymentPayload {
+pub struct L402PaymentPayload {
     pub amount: u128,
     pub asset: String,
     pub challenge: String,
@@ -94,7 +94,7 @@ pub struct X402PaymentPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum X402ParseError {
+pub enum L402ParseError {
     MissingHeader {
         header: &'static str,
     },
@@ -111,7 +111,7 @@ pub enum X402ParseError {
     },
 }
 
-impl X402ParseError {
+impl L402ParseError {
     pub fn status_code(&self) -> StatusCode {
         match self {
             Self::MissingHeader { .. }
@@ -123,10 +123,10 @@ impl X402ParseError {
 
     pub fn code(&self) -> &'static str {
         match self {
-            Self::MissingHeader { .. } => "x402_missing_header",
-            Self::MissingField { .. } => "x402_missing_field",
-            Self::MalformedHeader { .. } => "x402_malformed_header",
-            Self::InvalidField { .. } => "x402_invalid_field",
+            Self::MissingHeader { .. } => "l402_missing_header",
+            Self::MissingField { .. } => "l402_missing_field",
+            Self::MalformedHeader { .. } => "l402_malformed_header",
+            Self::InvalidField { .. } => "l402_invalid_field",
         }
     }
 
@@ -151,7 +151,7 @@ fn l402_challenge_header(macaroon: &str, invoice: &str) -> String {
     format!("L402 macaroon=\"{macaroon}\", invoice=\"{invoice}\"")
 }
 
-pub async fn x402_filter(
+pub async fn l402_lightning_filter(
     State(state): State<AppState>,
     req: Request,
     next: Next,
@@ -192,7 +192,7 @@ pub async fn x402_filter(
                         );
                         return Ok(next.run(req).await);
                     }
-                    Err(e) => return Err(x402_settlement_error(path, &payment_hash, e)),
+                    Err(e) => return Err(l402_settlement_error(path, &payment_hash, e)),
                 },
                 Err(e) => {
                     warn!(path = %path, error = %e, "L402 credential rejected");
@@ -219,13 +219,13 @@ pub async fn x402_filter(
                 .lightning
                 .issue_challenge(
                     path,
-                    X402_PER_CALL_SATOSHI as u64,
-                    X402_CHALLENGE_EXPIRY_SECONDS,
+                    L402_PER_CALL_SATOSHI as u64,
+                    L402_CHALLENGE_EXPIRY_SECONDS,
                 )
                 .await
             {
                 Ok(issued) => {
-                    // x402 v2 conformance: emit the standard `PAYMENT-REQUIRED`
+                    // L402 conformance: emit the standard challenge headers
                     // header (base64 PaymentRequired) alongside the JSON body so
                     // conformant x402/a2a-x402 clients can parse the demand.
                     let pr = payment_required_v2(
@@ -262,7 +262,7 @@ pub async fn x402_filter(
                         Json(json!({
                             "error": "Payment Required",
                             // Canonical L402 code; `code` is kept for existing clients.
-                            "code": "x402_required",
+                            "code": "l402_required",
                             "canonical_code": "l402_required",
                             "rail": "l402",
                             "challenge": issued.challenge,
@@ -275,7 +275,7 @@ pub async fn x402_filter(
                     )
                         .into_response())
                 }
-                Err(e) => Err(x402_settlement_error(path, "unissued", e)),
+                Err(e) => Err(l402_settlement_error(path, "unissued", e)),
             };
         }
     };
@@ -293,13 +293,13 @@ pub async fn x402_filter(
             );
             Ok(next.run(req).await)
         }
-        Err(e) => Err(x402_settlement_error(path, &challenge, e)),
+        Err(e) => Err(l402_settlement_error(path, &challenge, e)),
     }
 }
 
 /// Translate a settlement error into the HTTP response. Fail-closed: an unknown
 /// or unverifiable challenge never reaches the handler.
-fn x402_settlement_error(
+fn l402_settlement_error(
     path: &str,
     challenge: &str,
     e: LightningAdapterError,
@@ -316,14 +316,14 @@ fn x402_settlement_error(
             (StatusCode::CONFLICT, "lightning_replay_detected")
         }
         LightningAdapterError::UnknownChallenge { .. } => {
-            (StatusCode::PAYMENT_REQUIRED, "x402_unknown_challenge")
+            (StatusCode::PAYMENT_REQUIRED, "l402_unknown_challenge")
         }
         LightningAdapterError::ChallengeResourceMismatch { .. } => (
             StatusCode::PAYMENT_REQUIRED,
-            "x402_challenge_resource_mismatch",
+            "l402_challenge_resource_mismatch",
         ),
         LightningAdapterError::NotSettled => {
-            (StatusCode::PAYMENT_REQUIRED, "x402_invoice_not_settled")
+            (StatusCode::PAYMENT_REQUIRED, "l402_invoice_not_settled")
         }
         LightningAdapterError::AmountMismatch { .. } => {
             (StatusCode::PAYMENT_REQUIRED, "lightning_amount_mismatch")
@@ -381,8 +381,8 @@ fn l402_error_response(e: crate::l402::L402Error) -> (StatusCode, Json<Value>) {
 /// never supplies an invoice: only this id, which the server looks up in its own
 /// issued-challenge record.
 ///
-/// Accepted on both the legacy `payment-required` aliases and the standard x402
-/// v2 client-side `payment-signature` header, so a conformant x402/a2a-x402
+/// Accepted on both the legacy `payment-required` aliases and the standard
+/// L402 client-side `payment-signature` header, so a conformant L402
 /// client can return the server-issued challenge through the standard header
 /// instead of the custom one.
 fn read_challenge_header(headers: &HeaderMap) -> Option<String> {
@@ -397,25 +397,25 @@ fn read_challenge_header(headers: &HeaderMap) -> Option<String> {
 }
 
 fn is_strictly_protected_path(path: &str) -> bool {
-    X402_PROTECTED_SUFFIXES
+    L402_PROTECTED_SUFFIXES
         .iter()
         .any(|suffix| path.ends_with(suffix))
 }
 
-pub fn parse_gateway_x402_payload(
+pub fn parse_gateway_l402_payload(
     headers: &HeaderMap,
-) -> Result<X402PaymentPayload, X402ParseError> {
+) -> Result<L402PaymentPayload, L402ParseError> {
     if let Some(val) = headers.get(LEGACY_PAYMENT_HEADER) {
         let val_str = val
             .to_str()
-            .map_err(|_| X402ParseError::MalformedHeader {
+            .map_err(|_| L402ParseError::MalformedHeader {
                 header: LEGACY_PAYMENT_HEADER,
                 detail: "invalid utf-8",
             })?
             .trim();
 
         if val_str.is_empty() {
-            return Err(X402ParseError::MalformedHeader {
+            return Err(L402ParseError::MalformedHeader {
                 header: LEGACY_PAYMENT_HEADER,
                 detail: "empty header value",
             });
@@ -435,7 +435,7 @@ pub fn parse_gateway_x402_payload(
             }
 
             let l: Legacy =
-                serde_json::from_str(val_str).map_err(|_| X402ParseError::MalformedHeader {
+                serde_json::from_str(val_str).map_err(|_| L402ParseError::MalformedHeader {
                     header: LEGACY_PAYMENT_HEADER,
                     detail: "invalid json",
                 })?;
@@ -446,12 +446,12 @@ pub fn parse_gateway_x402_payload(
             }
 
             if refs.iter().all(|r| r.is_empty()) {
-                return Err(X402ParseError::MissingField {
+                return Err(L402ParseError::MissingField {
                     field: "proof_refs",
                 });
             }
 
-            return Ok(X402PaymentPayload {
+            return Ok(L402PaymentPayload {
                 amount: l.amount_satoshi,
                 asset: l.asset,
                 challenge: l.challenge,
@@ -459,9 +459,9 @@ pub fn parse_gateway_x402_payload(
                 proof_refs: refs.into_iter().filter(|r| !r.is_empty()).collect(),
             });
         } else {
-            return Ok(X402PaymentPayload {
-                amount: X402_PER_CALL_SATOSHI,
-                asset: X402_ASSET.to_string(),
+            return Ok(L402PaymentPayload {
+                amount: L402_PER_CALL_SATOSHI,
+                asset: L402_ASSET.to_string(),
                 challenge: uuid::Uuid::new_v4().to_string(),
                 expiry: SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -473,10 +473,10 @@ pub fn parse_gateway_x402_payload(
         }
     }
 
-    parse_x402_payload(headers)
+    parse_l402_payload(headers)
 }
 
-fn parse_x402_payload(headers: &HeaderMap) -> Result<X402PaymentPayload, X402ParseError> {
+fn parse_l402_payload(headers: &HeaderMap) -> Result<L402PaymentPayload, L402ParseError> {
     let payment_required_header =
         read_header(headers, PAYMENT_REQUIRED_ALIASES, PAYMENT_REQUIRED_HEADER)?;
     let payment_signature_header =
@@ -487,23 +487,23 @@ fn parse_x402_payload(headers: &HeaderMap) -> Result<X402PaymentPayload, X402Par
 
     let accepts = payment_required["accepts"]
         .as_array()
-        .ok_or(X402ParseError::MissingField { field: "accepts" })?;
+        .ok_or(L402ParseError::MissingField { field: "accepts" })?;
 
     let primary_accept = accepts
         .first()
-        .ok_or(X402ParseError::MissingField { field: "accepts" })?;
+        .ok_or(L402ParseError::MissingField { field: "accepts" })?;
 
     let amount_val = &primary_accept["amount"];
     let amount = if let Some(s) = amount_val.as_str() {
         s.parse::<u128>()
-            .map_err(|_| X402ParseError::InvalidField {
+            .map_err(|_| L402ParseError::InvalidField {
                 field: "amount",
                 detail: "invalid number in string",
             })?
     } else if let Some(n) = amount_val.as_u64() {
         u128::from(n)
     } else {
-        return Err(X402ParseError::InvalidField {
+        return Err(L402ParseError::InvalidField {
             field: "amount",
             detail: "must be string-encoded or numeric u128",
         });
@@ -511,23 +511,23 @@ fn parse_x402_payload(headers: &HeaderMap) -> Result<X402PaymentPayload, X402Par
 
     let asset = primary_accept["asset"]
         .as_str()
-        .ok_or(X402ParseError::MissingField { field: "asset" })?
+        .ok_or(L402ParseError::MissingField { field: "asset" })?
         .to_string();
 
     let challenge = payment_required["challenge"]
         .as_str()
-        .ok_or(X402ParseError::MissingField { field: "challenge" })?
+        .ok_or(L402ParseError::MissingField { field: "challenge" })?
         .to_string();
 
     let expiry = if let Some(n) = payment_required["expiry"].as_u64() {
         n
     } else if let Some(s) = payment_required["expiry"].as_str() {
-        s.parse::<u64>().map_err(|_| X402ParseError::InvalidField {
+        s.parse::<u64>().map_err(|_| L402ParseError::InvalidField {
             field: "expiry",
             detail: "invalid number in string",
         })?
     } else {
-        return Err(X402ParseError::MissingField { field: "expiry" });
+        return Err(L402ParseError::MissingField { field: "expiry" });
     };
 
     let mut proof_refs = collect_proof_refs(headers, &payment_required, &payment_signature);
@@ -539,12 +539,12 @@ fn parse_x402_payload(headers: &HeaderMap) -> Result<X402PaymentPayload, X402Par
     }
 
     if proof_refs.is_empty() {
-        return Err(X402ParseError::MissingField {
+        return Err(L402ParseError::MissingField {
             field: "proof_refs",
         });
     }
 
-    Ok(X402PaymentPayload {
+    Ok(L402PaymentPayload {
         amount,
         asset,
         challenge,
@@ -557,31 +557,31 @@ fn read_header<'a>(
     headers: &'a HeaderMap,
     aliases: &[&str],
     canonical: &'static str,
-) -> Result<&'a str, X402ParseError> {
+) -> Result<&'a str, L402ParseError> {
     for alias in aliases {
         if let Some(val) = headers.get(*alias) {
             return val
                 .to_str()
                 .map(|s| s.trim())
-                .map_err(|_| X402ParseError::MalformedHeader {
+                .map_err(|_| L402ParseError::MalformedHeader {
                     header: canonical,
                     detail: "invalid utf-8",
                 });
         }
     }
-    Err(X402ParseError::MissingHeader { header: canonical })
+    Err(L402ParseError::MissingHeader { header: canonical })
 }
 
-fn parse_header_json(val: &str, header: &'static str) -> Result<Value, X402ParseError> {
+fn parse_header_json(val: &str, header: &'static str) -> Result<Value, L402ParseError> {
     if val.is_empty() {
-        return Err(X402ParseError::MalformedHeader {
+        return Err(L402ParseError::MalformedHeader {
             header,
             detail: "empty value",
         });
     }
 
     if val.starts_with('{') {
-        serde_json::from_str(val).map_err(|_| X402ParseError::MalformedHeader {
+        serde_json::from_str(val).map_err(|_| L402ParseError::MalformedHeader {
             header,
             detail: "invalid json",
         })
@@ -592,12 +592,12 @@ fn parse_header_json(val: &str, header: &'static str) -> Result<Value, X402Parse
                 .or_else(|_| URL_SAFE_NO_PAD.decode(val))
         }) {
             Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|_| X402ParseError::MalformedHeader {
+                serde_json::from_slice(&bytes).map_err(|_| L402ParseError::MalformedHeader {
                     header,
                     detail: "invalid json in base64",
                 })
             }
-            Err(_) => Err(X402ParseError::MalformedHeader {
+            Err(_) => Err(L402ParseError::MalformedHeader {
                 header,
                 detail: "not json or base64",
             }),
@@ -644,7 +644,7 @@ mod tests {
     use axum::http::{HeaderMap, HeaderValue};
 
     #[test]
-    fn payment_required_v2_emits_base64_x402_v2_object() {
+    fn payment_required_v2_emits_base64_payment_required_object() {
         let b64 = payment_required_v2("challenge-id", "lnbc-invoice", 1000, "sBTC", 900, "/settle");
         let decoded = String::from_utf8(BASE64_STANDARD.decode(&b64).unwrap()).unwrap();
         let v: serde_json::Value = serde_json::from_str(&decoded).unwrap();
@@ -683,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_x402_payload_rejects_missing_proof_refs() {
+    fn parse_l402_payload_rejects_missing_proof_refs() {
         let payment_required = json!({
             "accepts": [{
                 "amount": "1000",
@@ -703,11 +703,11 @@ mod tests {
         });
 
         let headers = build_headers(payment_required, payment_signature);
-        let error = parse_x402_payload(&headers).unwrap_err();
+        let error = parse_l402_payload(&headers).unwrap_err();
 
         assert_eq!(
             error,
-            X402ParseError::MissingField {
+            L402ParseError::MissingField {
                 field: "proof_refs"
             }
         );
@@ -723,7 +723,7 @@ mod tests {
             ),
         );
 
-        let parsed = parse_gateway_x402_payload(&headers).unwrap();
+        let parsed = parse_gateway_l402_payload(&headers).unwrap();
         assert_eq!(parsed.amount, 5000);
         assert_eq!(parsed.challenge, "legacy-c1");
         assert_eq!(parsed.proof_refs, vec!["proof-legacy".to_string()]);
@@ -737,7 +737,7 @@ mod tests {
             HeaderValue::from_static("proof-simple-123"),
         );
 
-        let parsed = parse_gateway_x402_payload(&headers).unwrap();
+        let parsed = parse_gateway_l402_payload(&headers).unwrap();
         assert_eq!(parsed.amount, 1000);
         assert_eq!(parsed.asset, "sBTC");
         assert_eq!(parsed.proof_refs, vec!["proof-simple-123".to_string()]);
@@ -748,26 +748,26 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(LEGACY_PAYMENT_HEADER, HeaderValue::from_static("{bad-json"));
 
-        let error = parse_gateway_x402_payload(&headers).unwrap_err();
-        assert_eq!(error.code(), "x402_malformed_header");
+        let error = parse_gateway_l402_payload(&headers).unwrap_err();
+        assert_eq!(error.code(), "l402_malformed_header");
     }
 
     #[test]
     fn parse_error_metadata_is_stable() {
         let errors = vec![
             (
-                X402ParseError::MissingField { field: "amount" },
+                L402ParseError::MissingField { field: "amount" },
                 StatusCode::BAD_REQUEST,
-                "x402_missing_field",
+                "l402_missing_field",
                 "amount",
             ),
             (
-                X402ParseError::InvalidField {
+                L402ParseError::InvalidField {
                     field: "expiry",
                     detail: "invalid",
                 },
                 StatusCode::BAD_REQUEST,
-                "x402_invalid_field",
+                "l402_invalid_field",
                 "expiry",
             ),
         ];
@@ -784,8 +784,8 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(LEGACY_PAYMENT_HEADER, HeaderValue::from_static("   "));
 
-        let error = parse_gateway_x402_payload(&headers).unwrap_err();
-        assert!(matches!(error, X402ParseError::MalformedHeader { .. }));
+        let error = parse_gateway_l402_payload(&headers).unwrap_err();
+        assert!(matches!(error, L402ParseError::MalformedHeader { .. }));
     }
 
     #[test]
@@ -796,8 +796,8 @@ mod tests {
             HeaderValue::from_bytes(&[0x66, 0x6f, 0x80]).unwrap(),
         );
 
-        let error = parse_gateway_x402_payload(&headers).unwrap_err();
-        assert!(matches!(error, X402ParseError::MalformedHeader { .. }));
+        let error = parse_gateway_l402_payload(&headers).unwrap_err();
+        assert!(matches!(error, L402ParseError::MalformedHeader { .. }));
     }
 
     #[test]
@@ -810,12 +810,12 @@ mod tests {
             ),
         );
 
-        let error = parse_gateway_x402_payload(&headers).unwrap_err();
-        assert_eq!(error.code(), "x402_missing_field");
+        let error = parse_gateway_l402_payload(&headers).unwrap_err();
+        assert_eq!(error.code(), "l402_missing_field");
     }
 
     #[test]
-    fn parse_x402_payload_rejects_invalid_amount() {
+    fn parse_l402_payload_rejects_invalid_amount() {
         let payment_required = json!({
             "accepts": [{
                 "amount": "abc",
@@ -836,12 +836,12 @@ mod tests {
         });
 
         let headers = build_headers(payment_required, payment_signature);
-        let error = parse_x402_payload(&headers).unwrap_err();
-        assert_eq!(error.code(), "x402_invalid_field");
+        let error = parse_l402_payload(&headers).unwrap_err();
+        assert_eq!(error.code(), "l402_invalid_field");
     }
 
     #[test]
-    fn parse_x402_payload_rejects_invalid_or_missing_expiry() {
+    fn parse_l402_payload_rejects_invalid_or_missing_expiry() {
         let payment_required_invalid_expiry = json!({
             "accepts": [{
                 "amount": "5",
@@ -859,8 +859,8 @@ mod tests {
         });
 
         let headers = build_headers(payment_required_invalid_expiry, payment_signature.clone());
-        let invalid_error = parse_x402_payload(&headers).unwrap_err();
-        assert_eq!(invalid_error.code(), "x402_invalid_field");
+        let invalid_error = parse_l402_payload(&headers).unwrap_err();
+        assert_eq!(invalid_error.code(), "l402_invalid_field");
 
         let payment_required_missing_expiry = json!({
             "accepts": [{
@@ -871,12 +871,12 @@ mod tests {
         });
 
         let headers = build_headers(payment_required_missing_expiry, payment_signature);
-        let missing_error = parse_x402_payload(&headers).unwrap_err();
-        assert_eq!(missing_error.code(), "x402_missing_field");
+        let missing_error = parse_l402_payload(&headers).unwrap_err();
+        assert_eq!(missing_error.code(), "l402_missing_field");
     }
 
     #[test]
-    fn parse_x402_payload_rejects_invalid_timeout_seconds() {
+    fn parse_l402_payload_rejects_invalid_timeout_seconds() {
         // Updated test: it might not check maxTimeoutSeconds but check expiry
         let payment_required = json!({
             "accepts": [{
@@ -898,11 +898,11 @@ mod tests {
 
         let headers = build_headers(payment_required, payment_signature);
         // This should pass if everything is correct
-        assert!(parse_x402_payload(&headers).is_ok());
+        assert!(parse_l402_payload(&headers).is_ok());
     }
 
     #[test]
-    fn parse_x402_payload_collects_all_proof_reference_sources() {
+    fn parse_l402_payload_collects_all_proof_reference_sources() {
         let payment_required = json!({
             "accepts": [{
                 "amount": "1000",
@@ -931,14 +931,14 @@ mod tests {
             HeaderValue::from_static("proof-header-1,proof-header-2"),
         );
 
-        let parsed = parse_x402_payload(&headers).unwrap();
+        let parsed = parse_l402_payload(&headers).unwrap();
         assert!(parsed.proof_refs.contains(&"proof-header-1".to_string()));
         assert!(parsed.proof_refs.contains(&"proof-signature-2".to_string()));
         assert!(parsed.proof_refs.contains(&"proof-required-1".to_string()));
     }
 
     #[test]
-    fn parse_x402_payload_accepts_raw_json_headers() {
+    fn parse_l402_payload_accepts_raw_json_headers() {
         let mut headers = HeaderMap::new();
         headers.insert(
             PAYMENT_REQUIRED_HEADER,
@@ -953,12 +953,12 @@ mod tests {
             ),
         );
 
-        let parsed = parse_x402_payload(&headers).unwrap();
+        let parsed = parse_l402_payload(&headers).unwrap();
         assert_eq!(parsed.amount, 7);
     }
 
     #[test]
-    fn parse_x402_payload_rejects_invalid_utf8_and_empty_canonical_header_values() {
+    fn parse_l402_payload_rejects_invalid_utf8_and_empty_canonical_header_values() {
         let mut utf8_headers = HeaderMap::new();
         utf8_headers.insert(
             PAYMENT_REQUIRED_HEADER,
@@ -966,15 +966,15 @@ mod tests {
         );
         utf8_headers.insert(PAYMENT_SIGNATURE_HEADER, HeaderValue::from_static("{}"));
 
-        let utf8_error = parse_x402_payload(&utf8_headers).unwrap_err();
-        assert_eq!(utf8_error.code(), "x402_malformed_header");
+        let utf8_error = parse_l402_payload(&utf8_headers).unwrap_err();
+        assert_eq!(utf8_error.code(), "l402_malformed_header");
 
         let mut empty_headers = HeaderMap::new();
         empty_headers.insert(PAYMENT_REQUIRED_HEADER, HeaderValue::from_static("   "));
         empty_headers.insert(PAYMENT_SIGNATURE_HEADER, HeaderValue::from_static("{}"));
 
-        let empty_error = parse_x402_payload(&empty_headers).unwrap_err();
-        assert_eq!(empty_error.code(), "x402_malformed_header");
+        let empty_error = parse_l402_payload(&empty_headers).unwrap_err();
+        assert_eq!(empty_error.code(), "l402_malformed_header");
     }
 
     #[test]

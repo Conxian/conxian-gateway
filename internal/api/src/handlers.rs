@@ -2141,7 +2141,7 @@ pub async fn nwc_relay_settle(
     };
     let receipt = state
         .lightning
-        .execute_payment(&crate::x402::X402PaymentPayload {
+        .execute_payment(&crate::l402_lightning::L402PaymentPayload {
             amount: request.amount,
             asset: request.asset.clone(),
             challenge: request.challenge.clone(),
@@ -2724,7 +2724,7 @@ pub async fn settle_m2m(
                 ));
             }
 
-            let x402_payload = crate::x402::X402PaymentPayload {
+            let l402_payload = crate::l402_lightning::L402PaymentPayload {
                 amount: payload.amount_minor as u128,
                 asset: payload.currency.clone(),
                 challenge: payment_request.to_string(),
@@ -2734,7 +2734,7 @@ pub async fn settle_m2m(
 
             let receipt = state
                 .lightning
-                .execute_payment(&x402_payload)
+                .execute_payment(&l402_payload)
                 .await
                 .map_err(|e| {
                     (
@@ -2864,7 +2864,7 @@ pub async fn ingress_pos_event(
         industrial_intent: conxian_core::IndustrialIntent {
             sector: "RETAIL_POS".to_string(),
             project_id: payload.merchant_id,
-            x402_payment_required: false,
+            l402_payment_required: false,
             invoice_id: None,
             device_id: Some(payload.terminal_id),
         },

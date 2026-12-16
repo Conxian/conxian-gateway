@@ -30,7 +30,7 @@ fn openapi_document() -> Value {
             "description": "Commercial middleware boundary for the Conxian protocol. \
                 This document describes the public and managed-agent route subset. \
                 Authenticated management surfaces (admin, private) are intentionally \
-                omitted. Payment-gated operations require an x402 payment demand.",
+                omitted. Payment-gated operations require an L402 payment demand.",
             "license": { "name": "AGPL-3.0-or-later" }
         },
         "servers": [
@@ -124,7 +124,7 @@ fn openapi_document() -> Value {
                     }
                 },
                 "PaymentRequired": {
-                    "description": "x402 payment demand required before the operation is served. The response carries the payment challenge.",
+                    "description": "L402 payment demand required before the operation is served. The response carries the payment challenge.",
                     "content": {
                         "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
                     }
@@ -189,54 +189,21 @@ fn openapi_document() -> Value {
     doc
 }
 
-/// x402 payment-discovery document.
+/// Legacy x402 payment-discovery document.
 ///
-/// `GET /.well-known/x402` — describes the payable per-call resource and its
-/// price so an agent can discover that a resource is payable, what it costs,
-/// and which rail settles it, without already knowing the URL. The price is
-/// read from the canonical `x402` constant, so it cannot drift from the
-/// charged amount.
+/// `GET /.well-known/x402` — retained as a pointer only. No x402 (stablecoin)
+/// rail is implemented in this gateway: the payable per-call lane is Lightning,
+/// and Lightning per-call payment is L402. Publishing a price under `rail:
+/// "x402"` here described the L402 lane with the wrong protocol name, so this
+/// document no longer carries a price or a rail claim (Nexus/gateway #976).
 pub async fn get_x402_discovery() -> Json<Value> {
-    let payable: Vec<Value> = crate::x402::X402_PROTECTED_SUFFIXES
-        .iter()
-        .map(|suffix| {
-            json!({
-                "resource": format!("{API_BASE_URL}/api/v1{suffix}"),
-                "price": {
-                    "amount": crate::x402::X402_PER_CALL_SATOSHI.to_string(),
-                    "asset": crate::x402::X402_ASSET,
-                    "decimals": 8
-                },
-                "rail": "x402",
-                "payment_headers": [
-                    crate::x402::PAYMENT_REQUIRED_HEADER,
-                    crate::x402::PAYMENT_SIGNATURE_HEADER
-                ]
-            })
-        })
-        .collect();
-
     Json(json!({
         "x402Version": 2,
-        "facilitator": API_BASE_URL,
-        "asset": crate::x402::X402_ASSET,
-        "a2a_x402_extension": "https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.2",
-        "payment_status_metadata": [
-            "x402.payment.status",
-            "x402.payment.required",
-            "x402.payment.receipts"
-        ],
-        "extensions": {
-            "bazaar": {
-                "resources": payable
-            }
-        },
-        "payable_resources": payable,
-        // The Lightning lane is L402. This document is retained only so existing
-        // x402 clients keep working; it points at the canonical L402 discovery.
+        "implemented": false,
         "deprecated": true,
+        "canonical_rail": "l402",
         "superseded_by": "/.well-known/l402",
-        "canonical_rail": "l402"
+        "notice": "No x402 (stablecoin) rail is implemented in this gateway. Lightning per-call payment is L402; see /.well-known/l402."
     }))
 }
 
@@ -244,8 +211,8 @@ pub async fn get_x402_discovery() -> Json<Value> {
 ///
 /// `GET /.well-known/l402` — describes the macaroon-bound challenge an agent
 /// receives on a paid route, how to return the preimage to authenticate, and
-/// the per-call price. The price is read from the canonical `x402` constants
-/// so the Lightning lane cannot drift from the advertised amount.
+/// the per-call price. The price is read from the canonical `l402_lightning`
+/// constants so the Lightning lane cannot drift from the advertised amount.
 pub async fn get_l402_discovery() -> Json<Value> {
     Json(l402_discovery_document())
 }
@@ -257,8 +224,8 @@ fn l402_discovery_document() -> Value {
         "description": "Lightning-native pay-per-call. The 402 response advertises a macaroon bound to the invoice payment hash; return the preimage to authenticate.",
         "network": "lightning",
         "price": {
-            "asset": crate::x402::X402_ASSET,
-            "per_call_satoshi": crate::x402::X402_PER_CALL_SATOSHI
+            "asset": crate::l402_lightning::L402_ASSET,
+            "per_call_satoshi": crate::l402_lightning::L402_PER_CALL_SATOSHI
         },
         "challenge": {
             "header": "WWW-Authenticate",
@@ -271,8 +238,7 @@ fn l402_discovery_document() -> Value {
         "macaroon": { "version": 2, "caveats": ["resource", "expiry"] },
         "verification": "stateless: HMAC-signed macaroon bound to the invoice payment hash; sha256(preimage)==payment_hash; resource and expiry caveats enforced; payment hash is single-use",
         "canonical": true,
-        "deprecates": "/.well-known/x402",
-        "related": { "stablecoin_x402": "/.well-known/x402" }
+        "deprecates": "/.well-known/x402"
     })
 }
 
@@ -508,21 +474,31 @@ mod tests {
     }
 
     #[test]
-    fn x402_discovery_advertises_the_canonical_price() {
+    fn the_lightning_price_is_the_canonical_constant() {
         // The advertised price must be the canonical constant, so it cannot
         // drift from the amount the middleware charges.
-        let doc = serde_json::to_value(crate::x402::X402_PER_CALL_SATOSHI).unwrap();
+        let doc = serde_json::to_value(crate::l402_lightning::L402_PER_CALL_SATOSHI).unwrap();
         assert_eq!(doc, serde_json::json!(1000));
-        assert_eq!(crate::x402::X402_ASSET, "sBTC");
-        assert!(!crate::x402::X402_PROTECTED_SUFFIXES.is_empty());
+        assert_eq!(crate::l402_lightning::L402_ASSET, "sBTC");
+        assert!(!crate::l402_lightning::L402_PROTECTED_SUFFIXES.is_empty());
     }
 
     #[tokio::test]
-    async fn x402_discovery_is_deprecated_in_favour_of_l402() {
+    async fn legacy_x402_document_is_a_pointer_and_claims_no_rail() {
         let doc = get_x402_discovery().await.0;
         assert_eq!(doc["deprecated"], true);
         assert_eq!(doc["superseded_by"], "/.well-known/l402");
         assert_eq!(doc["canonical_rail"], "l402");
+        // No stablecoin rail exists, so the document must not advertise one.
+        assert_eq!(doc["implemented"], false);
+        assert!(doc.get("payable_resources").is_none());
+        assert!(doc.get("asset").is_none());
+    }
+
+    #[test]
+    fn l402_document_does_not_claim_a_stablecoin_rail() {
+        let doc = l402_discovery_document();
+        assert!(doc.get("related").is_none());
     }
 
     #[test]
@@ -542,10 +518,10 @@ mod tests {
             .expect("verification")
             .contains("preimage"));
         // The advertised price and asset must be the canonical constants.
-        assert_eq!(doc["price"]["asset"], crate::x402::X402_ASSET);
+        assert_eq!(doc["price"]["asset"], crate::l402_lightning::L402_ASSET);
         assert_eq!(
             doc["price"]["per_call_satoshi"],
-            serde_json::json!(crate::x402::X402_PER_CALL_SATOSHI)
+            serde_json::json!(crate::l402_lightning::L402_PER_CALL_SATOSHI)
         );
     }
 }
