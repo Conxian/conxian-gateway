@@ -10,18 +10,10 @@ name: Money path acceptance
 # database.
 
 on:
+  # No paths filter on pull_request: a required status check that never runs
+  # blocks every PR that does not touch the filtered paths.
   pull_request:
     branches: [main, staged, dev]
-    paths:
-      - 'internal/api/src/billing.rs'
-      - 'internal/api/src/mor_webhook_store.rs'
-      - 'internal/api/src/routes.rs'
-      - 'internal/api/src/managed_keys.rs'
-      - 'scripts/acceptance/**'
-      - 'migrations/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/money-path-acceptance.yml'
   push:
     branches: [main, staged, dev]
   workflow_dispatch:
