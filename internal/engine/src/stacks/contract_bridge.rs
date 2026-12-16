@@ -1,19 +1,24 @@
 //! Clarity contract-call bridge for the Conxian Gateway.
 //!
-//! Provides typed contract-call construction and signing for Stacks Clarity
-//! contracts. All calls are constructed deterministically and signed with
-//! the gateway's sovereign key before broadcast through the Stacks RPC layer.
+//! Validates and types a Clarity contract call: the contract principal, the
+//! function name and its arguments. It does **not** serialize a Stacks
+//! transaction, sign it, or broadcast it. Those capabilities do not exist yet;
+//! they are tracked by #975 (`settle_protocol_fee`).
 //!
 //! # Safety
 //!
-//! - All calls are constructed as read-only previews before broadcast.
 //! - Contract principals are validated against the canonical deployment plan.
-//! - Sovereign key is never exposed; only signatures leave this module.
+//! - No key material is handled here, and nothing this module produces can be
+//!   broadcast as-is.
+//! - A validated call is a pre-condition for signing, not a signed call.
 
 use conxian_core::{ConxianError, ConxianResult};
 use serde::{Deserialize, Serialize};
 
-/// A typed Clarity contract call ready for signing and broadcast.
+/// A validated, typed Clarity contract call.
+///
+/// This is an input to a signer, not a signed transaction: serialization,
+/// signing and broadcast are not implemented (#975).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContractCall {
     /// Fully-qualified contract principal (e.g. "ST...conxian-protocol")
@@ -30,17 +35,17 @@ pub struct ContractCall {
     pub fee: u64,
 }
 
-/// Intermediate representation before a signed call is broadcast.
+/// Type for a signed call. Nothing constructs one today (#975).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignedContractCall {
     pub call: ContractCall,
     pub signature: String,
 }
 
-/// Result of a contract call broadcast.
+/// Outcome type for a future broadcast. Nothing produces one today (#975).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum CallResult {
-    /// Transaction accepted, contains txid
+    /// Would represent an accepted transaction, with its txid
     Accepted { txid: String },
     /// Contract returned an error
     ContractError { code: u64, message: String },
