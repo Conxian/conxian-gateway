@@ -5,7 +5,7 @@ use crate::mor_webhook::{provider_from_env, KeyStore, MorWebhookState};
 use crate::tenant::{managed_auth_middleware, ManagedAuth};
 use crate::world_id;
 use crate::AppState;
-use crate::{admin, camt, handlers, shadow_observation, x402::x402_filter};
+use crate::{admin, camt, handlers, l402_lightning::l402_lightning_filter, shadow_observation};
 use axum::{
     extract::DefaultBodyLimit,
     middleware,
@@ -386,7 +386,10 @@ pub fn configure_routes(
             crate::route_registry::PRIVATE_DOC_ROUTES,
         ));
     let private_routes = private_routes
-        .layer(middleware::from_fn_with_state(state.clone(), x402_filter))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            l402_lightning_filter,
+        ))
         .layer(middleware::from_fn(move |req, next| {
             auth_middleware(
                 req,
