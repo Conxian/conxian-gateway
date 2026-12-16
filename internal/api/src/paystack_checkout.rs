@@ -304,7 +304,7 @@ async fn fetch_paystack_transaction(
     config: &CheckoutConfig,
     reference: &str,
 ) -> Result<serde_json::Value, (StatusCode, String)> {
-    let client = reqwest::Client::new();
+    let client = http_client();
     let response = client
         .get(format!(
             "{}/transaction/verify/{}",
@@ -454,7 +454,7 @@ pub(crate) async fn checkout_handler(
         })?;
 
     let body = initialize_body(&config, &req, &reference, callback.as_deref());
-    let client = reqwest::Client::new();
+    let client = http_client();
     let response = client
         .post(format!("{}/transaction/initialize", config.api_base))
         .bearer_auth(&config.secret_key)
@@ -637,6 +637,19 @@ pub(crate) async fn recover_handler(
     }))
 }
 
+/// Paystack sits behind Cloudflare, which answers `403 error code: 1010` when a
+/// request carries no `User-Agent` — measured 2026-12-16 against
+/// `POST /transaction/initialize` with the sealed test key: an empty agent was
+/// rejected, `reqwest/0.12.9` and `conxian-gateway/0.1.5` were both accepted.
+/// reqwest's default passes today, but a payment provider's edge filter is not
+/// something to inherit silently from a library default.
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(concat!("conxian-gateway/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .expect("build the Paystack HTTP client")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -816,5 +829,30 @@ mod tests {
             &serde_json::json!({}),
             "buyer@example.test"
         ));
+    }
+
+    #[tokio::test]
+    async fn http_client_sends_an_explicit_user_agent() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let _ = http_client().get(server.uri()).send().await;
+
+        let requests = server.received_requests().await.expect("recorded requests");
+        let agent = requests
+            .first()
+            .and_then(|request| request.headers.get("user-agent"))
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            agent.starts_with("conxian-gateway/"),
+            "Paystack answers 403 error 1010 to a request without a User-Agent; got {agent:?}"
+        );
     }
 }
