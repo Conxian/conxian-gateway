@@ -118,6 +118,24 @@ SECRET_PLACEHOLDER_RE = re.compile(
 )
 
 
+# Findings that are known and accepted, each narrow enough to be auditable:
+# (path fragment, rule name, substring that must appear on the line). A blanket
+# directory exclusion would blind the scanner; this does not.
+ACCEPTED_FINDINGS = (
+    # The local acceptance harness launches its own gateway against stubs and mints
+    # its own API token, so the value is a fixture, not a credential. Real secrets
+    # in this file are still caught by gitleaks and the external scanner.
+    ("scripts/acceptance/money_path_smoke.py", "hardcoded-secret", "acceptance-api-token"),
+)
+
+
+def _is_accepted(path: str, rule_name: str, line: str) -> bool:
+    return any(
+        fragment in path and name == rule_name and needle in line
+        for fragment, name, needle in ACCEPTED_FINDINGS
+    )
+
+
 # A real key is uniform over the 16 hex symbols; a synthetic fixture (for example
 # the secp256k1 scalar 1 used by tests) collapses onto a couple of them.
 SYNTHETIC_HEX_MAX_DISTINCT = 8
@@ -213,6 +231,8 @@ def scan(base: str, head: str, cwd: str = ".") -> Report:
             for rule in BLOCK_RULES:
                 match = rule.pattern.search(raw)
                 if match:
+                    if _is_accepted(path, rule.name, raw):
+                        continue
                     if rule.name == "hardcoded-secret" and _looks_like_placeholder(match.group(0)):
                         continue
                     if rule.name == "secret-shaped-hex" and _hex_literal_is_synthetic(match.group(1)):
