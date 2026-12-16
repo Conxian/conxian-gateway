@@ -22,6 +22,7 @@ pub mod discovery;
 pub mod fiat;
 pub mod handlers;
 pub mod l402;
+pub mod l402_lightning;
 pub mod lightning;
 pub mod liquidity;
 pub mod liquidity_lease;
@@ -54,7 +55,6 @@ pub mod tenant;
 pub mod tenant_customer_store;
 pub mod usage_meter;
 pub mod world_id;
-pub mod x402;
 
 pub use routes::{configure_routes, init_managed_store};
 
@@ -178,12 +178,12 @@ pub fn new_offline_queue(key: [u8; 32]) -> Arc<dyn conxian_core::OfflineQueue> {
 }
 
 #[cfg(test)]
-mod x402_nwc_activation_tests {
+mod l402_nwc_activation_tests {
     use super::*;
     use crate::lightning::LightningAdapterError;
 
     #[tokio::test]
-    async fn invalid_nwc_uri_keeps_x402_fail_closed() {
+    async fn invalid_nwc_uri_keeps_l402_fail_closed() {
         // A malformed URI falls back to the fail-closed production backend, so a
         // protected route cannot issue an invoice (and therefore cannot settle).
         let adapter = new_lightning_adapter_for_nwc_uri(Some("nostr+walletconnect://configured"));
@@ -194,7 +194,7 @@ mod x402_nwc_activation_tests {
     }
 
     #[tokio::test]
-    async fn unset_nwc_uri_keeps_x402_fail_closed() {
+    async fn unset_nwc_uri_keeps_l402_fail_closed() {
         let adapter = new_lightning_adapter_for_nwc_uri(None);
         assert!(matches!(
             adapter.issue_challenge("/settle", 1_000, 900).await,

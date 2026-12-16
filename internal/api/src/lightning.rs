@@ -1,4 +1,4 @@
-use crate::x402::X402PaymentPayload;
+use crate::l402_lightning::L402PaymentPayload;
 use async_trait::async_trait;
 use axum::http::StatusCode;
 use conxian_core::{FailureTaxonomy, PaymentIntent, PaymentLifecycle};
@@ -30,7 +30,7 @@ pub struct LightningSettlementResponse {
     pub proof: String,
 }
 
-/// A server-issued Lightning invoice the client must pay (x402 server-issues →
+/// A server-issued Lightning invoice the client must pay (L402 server-issues →
 /// client-pays → server-verifies). Returned by `make_invoice`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssuedInvoice {
@@ -69,7 +69,7 @@ pub trait LightningBackend: Send + Sync {
     }
 
     /// Legacy: settle by paying an invoice. **Never call this with a
-    /// client-supplied invoice** — it spends the operator wallet. The x402 rail
+    /// client-supplied invoice** — it spends the operator wallet. The L402 rail
     /// uses [`Self::create_invoice`] + [`Self::lookup_invoice`] instead.
     async fn settle_payment(
         &self,
@@ -79,7 +79,7 @@ pub trait LightningBackend: Send + Sync {
     /// Issue an invoice for the client to pay (server-issues flow).
     ///
     /// Defaults to `Unavailable` (fail-closed) so a backend that cannot issue
-    /// invoices keeps x402 settlement closed rather than mis-paying.
+    /// invoices keeps L402 settlement closed rather than mis-paying.
     async fn create_invoice(
         &self,
         _amount_sats: u64,
@@ -185,9 +185,9 @@ impl LightningAdapterError {
             Self::BackendRejected { .. } => "lightning_backend_rejected",
             Self::PartialFailure { .. } => "lightning_partial_failure",
             Self::ReplayStoreFailure { .. } => "lightning_replay_store_failure",
-            Self::UnknownChallenge { .. } => "x402_unknown_challenge",
-            Self::ChallengeResourceMismatch { .. } => "x402_challenge_resource_mismatch",
-            Self::NotSettled => "x402_invoice_not_settled",
+            Self::UnknownChallenge { .. } => "l402_unknown_challenge",
+            Self::ChallengeResourceMismatch { .. } => "l402_challenge_resource_mismatch",
+            Self::NotSettled => "l402_invoice_not_settled",
         }
     }
 
@@ -445,7 +445,7 @@ impl LightningAdapter {
         self
     }
 
-    /// Issue a server-bound x402 challenge for `resource`: the server picks the
+    /// Issue a server-bound L402 challenge for `resource`: the server picks the
     /// amount and expiry, issues an invoice the client must pay, and records the
     /// binding so a later return can be verified against the server's record
     /// (never against a client-supplied invoice).
@@ -458,7 +458,7 @@ impl LightningAdapter {
         let issued = timeout(
             self.backend_timeout,
             self.backend
-                .create_invoice(amount_sats, expiry_seconds, "Conxian x402"),
+                .create_invoice(amount_sats, expiry_seconds, "Conxian L402"),
         )
         .await
         .map_err(|_| LightningAdapterError::BackendTimeout)?
@@ -473,7 +473,7 @@ impl LightningAdapter {
             payment_hash: issued.payment_hash.clone(),
             bolt11: issued.bolt11.clone(),
             amount_sats,
-            asset: crate::x402::X402_ASSET.to_string(),
+            asset: crate::l402_lightning::L402_ASSET.to_string(),
             resource: resource.to_string(),
             expiry: now + expiry_seconds,
         };
@@ -488,7 +488,7 @@ impl LightningAdapter {
             payment_hash: issued.payment_hash,
             bolt11: issued.bolt11,
             amount_satoshi: amount_sats,
-            asset: crate::x402::X402_ASSET.to_string(),
+            asset: crate::l402_lightning::L402_ASSET.to_string(),
             expiry: now + expiry_seconds,
             resource: resource.to_string(),
         })
@@ -584,7 +584,7 @@ impl LightningAdapter {
 
     pub async fn execute_payment(
         &self,
-        payload: &X402PaymentPayload,
+        payload: &L402PaymentPayload,
     ) -> Result<LightningExecutionReceipt, LightningAdapterError> {
         let now = (self.now)();
         validate_request(payload, now)?;
@@ -701,7 +701,7 @@ impl LightningAdapter {
     }
 }
 
-fn validate_request(payload: &X402PaymentPayload, now: u64) -> Result<(), LightningAdapterError> {
+fn validate_request(payload: &L402PaymentPayload, now: u64) -> Result<(), LightningAdapterError> {
     if payload.expiry < now {
         return Err(LightningAdapterError::ExpiredInvoice {
             expiry: payload.expiry,
@@ -796,7 +796,7 @@ mod tests {
         }]);
         let adapter = LightningAdapter::new(Arc::new(backend)).with_clock(|| 1000);
 
-        let payload = X402PaymentPayload {
+        let payload = L402PaymentPayload {
             amount: 1000,
             asset: "BTC".to_string(),
             challenge: "challenge".to_string(),
@@ -864,7 +864,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_payment_failure_paths() {
-        let payload = X402PaymentPayload {
+        let payload = L402PaymentPayload {
             amount: 1000,
             asset: "BTC".into(),
             challenge: "fail-c1".into(),
@@ -879,7 +879,7 @@ mod tests {
         assert!(matches!(err, LightningAdapterError::ExpiredInvoice { .. }));
 
         // Unsupported Asset
-        let bad_payload = X402PaymentPayload {
+        let bad_payload = L402PaymentPayload {
             asset: "GOL".into(),
             ..payload.clone()
         };
@@ -992,7 +992,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_payment_mismatches_and_missing() {
-        let payload = X402PaymentPayload {
+        let payload = L402PaymentPayload {
             amount: 1000,
             asset: "BTC".into(),
             challenge: "fail-c2".into(),
@@ -1226,7 +1226,7 @@ mod additional_lightning_tests {
             err,
             LightningAdapterError::UnknownChallenge { .. }
         ));
-        assert_eq!(err.code(), "x402_unknown_challenge");
+        assert_eq!(err.code(), "l402_unknown_challenge");
     }
 
     #[tokio::test]
@@ -1312,7 +1312,7 @@ mod additional_lightning_tests {
     #[tokio::test]
     async fn backend_without_invoice_support_fails_closed() {
         // The default trait methods return Unavailable, so a backend that cannot
-        // issue invoices keeps x402 settlement closed.
+        // issue invoices keeps L402 settlement closed.
         let adapter = LightningAdapter::new(Arc::new(ProductionLightningBackend));
         let err = adapter
             .issue_challenge("/settle", 1000, 900)

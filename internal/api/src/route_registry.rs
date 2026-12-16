@@ -1214,7 +1214,7 @@ fn api_catalog_openapi() -> Value {
 fn x402_discovery_openapi() -> Value {
     json!({
         "operationId": "x402Discovery",
-        "summary": "x402 payment discovery for protected operations",
+        "summary": "Legacy x402 discovery pointer; no x402 rail is implemented, Lightning payment is L402",
         "security": [],
         "responses": { "200": { "description": "Payable resources and price." } }
     })
@@ -1252,7 +1252,7 @@ get_root_route_doc!(
     "/.well-known/x402",
     crate::discovery::get_x402_discovery,
     "x402Discovery",
-    "x402 payment discovery for protected operations",
+    "Legacy x402 discovery pointer; no x402 rail is implemented, Lightning payment is L402",
     x402_discovery_openapi,
 );
 
