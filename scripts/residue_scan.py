@@ -80,6 +80,16 @@ BLOCK_RULES = (
     Rule("aws-access-key-id", re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b"), True),
     Rule("private-key-material", re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"), True),
     Rule(
+        "secret-shaped-hex",
+        re.compile(
+            r"(?<![A-Za-z0-9])[A-Za-z0-9_]*"
+            r"(?:secret|privkey|priv_key|private_key|nsec|seed|mnemonic)"
+            r"[A-Za-z0-9_]*\s*(?::\s*[^=;\"']{0,40})?=\s*[\"']?([0-9a-fA-F]{64})[\"']?",
+            re.IGNORECASE,
+        ),
+        True,
+    ),
+    Rule(
         "hardcoded-secret",
         re.compile(
             r"\b(?:password|passwd|secret|api[_-]?key|access[_-]?key|auth[_-]?token|token)\b"
@@ -106,6 +116,18 @@ SECRET_PLACEHOLDER_RE = re.compile(
     r"<.*>|\$\{.*\}|null|none|todo|tbd)$",
     re.IGNORECASE,
 )
+
+
+# A real key is uniform over the 16 hex symbols; a synthetic fixture (for example
+# the secp256k1 scalar 1 used by tests) collapses onto a couple of them.
+SYNTHETIC_HEX_MAX_DISTINCT = 8
+
+
+def _hex_literal_is_synthetic(value: str) -> bool:
+    lowered = value.lower()
+    if SECRET_PLACEHOLDER_RE.match(lowered):
+        return True
+    return len(set(lowered)) < SYNTHETIC_HEX_MAX_DISTINCT
 
 
 @dataclass
@@ -192,6 +214,8 @@ def scan(base: str, head: str, cwd: str = ".") -> Report:
                 match = rule.pattern.search(raw)
                 if match:
                     if rule.name == "hardcoded-secret" and _looks_like_placeholder(match.group(0)):
+                        continue
+                    if rule.name == "secret-shaped-hex" and _hex_literal_is_synthetic(match.group(1)):
                         continue
                     report.findings.append(Finding(path, stripped, rule.name, True))
             for rule in WARN_RULES:
