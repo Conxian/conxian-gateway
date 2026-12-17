@@ -1,0 +1,26 @@
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    uses: Conxian/.github/.github/workflows/release-please.yml@1336219caecea312c7a8fe53d83ffc09dfb81a5d
+    with:
+      release_type: rust
+      config_file: release-please-config.json
+      manifest_file: .release-please-manifest.json
+      target_branch: main
+    secrets:
+      release_token: ${{ secrets.RELEASE_PLEASE_TOKEN }}

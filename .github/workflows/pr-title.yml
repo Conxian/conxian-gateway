@@ -1,0 +1,17 @@
+name: PR Title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  lint:
+    uses: Conxian/.github/.github/workflows/commitlint.yml@1336219caecea312c7a8fe53d83ffc09dfb81a5d
+    with:
+      # Squash merges carry the pull request title into main, and that title is
+      # what release-please reads to decide the next version.
+      title_only: true
