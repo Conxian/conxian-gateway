@@ -15,7 +15,7 @@ overrides:
   sharp: ^0.35.0
   brace-expansion: ^2.1.7
   source-map-js: ^1.2.2
-  vite: ^8.2.4
+  vite: ^8.3.7
   # minimatch 11.x reaches us via eslint and @eslint/config-array (bump the
   # >=11 range floor) and is forced onto 11.x for @typescript-eslint/typescript-
   # estree, whose own range is the older 10.x line. 3.x consumers are untouched.
