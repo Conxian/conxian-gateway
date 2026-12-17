@@ -38,9 +38,20 @@ def main():
         return 1
 
     changelog_content = changelog.read_text(encoding="utf-8")
-    version_header = f"## [v{version}]"
-    if version_header not in changelog_content:
-        print(f"ERROR: CHANGELOG.md does not contain required version entry '{version_header}'")
+    # Hand-written entries use `## [v0.1.5] - 2026-08-07`; release-please writes
+    # `## [0.2.0](<compare-url>) (2026-12-17)`. Both are a dated section for the
+    # exact version, which is what this gate is for.
+    heading = re.compile(
+        rf"(?m)^## \[(?:v)?{re.escape(version)}\]"
+        rf"(?:\([^)\s]+\))?"
+        rf"(?:\s+-\s+\d{{4}}-\d{{2}}-\d{{2}}|\s+\(\d{{4}}-\d{{2}}-\d{{2}}\))?\s*$"
+    )
+    if not heading.search(changelog_content):
+        print(
+            "ERROR: CHANGELOG.md does not contain a dated section for "
+            f"version {version} (expected '## [v{version}] - YYYY-MM-DD' "
+            "or the release-please heading form)"
+        )
         return 1
 
     print(f"Release hygiene verification passed (version v{version} verified in CHANGELOG.md).")
