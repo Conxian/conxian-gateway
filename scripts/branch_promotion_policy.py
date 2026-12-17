@@ -68,6 +68,18 @@ STAGED_CHECKLIST_RE = re.compile(
     r"(?:PROMOTION:DEV->STAGED|^###\s+Dev\s*->\s*staged\s+promotion\s+checklist\b)",
     re.IGNORECASE | re.MULTILINE,
 )
+# release-please opens its version-bump PR straight against `main`; that PR is
+# the documented release trigger for this estate. Its head is not a promotion
+# candidate, so the staged route and the Mainnet pack cannot apply to it. Keep
+# the exemption narrow: same-repository head, the release-please branch shape,
+# and the release automation as the PR author, so a hand-made branch cannot
+# borrow the exemption.
+RELEASE_PLEASE_HEAD_RE = re.compile(
+    r"^release-please--branches--(?:main|staged|dev)--components--[A-Za-z0-9._-]+$"
+)
+RELEASE_PLEASE_ACTORS = frozenset(
+    {"app/github-actions", "github-actions[bot]", "release-please[bot]"}
+)
 MAINNET_PACK_RE = re.compile(
     r"###\s+Mainnet\s+acceptance\s+evidence\s+pack\b",
     re.IGNORECASE | re.MULTILINE,
@@ -157,6 +169,14 @@ def _heading_content(body: str, heading: str) -> str:
         re.IGNORECASE | re.DOTALL,
     )
     return match.group(1).strip() if match else ""
+
+
+def _is_release_please_release(ctx: PullRequestContext) -> bool:
+    return (
+        ctx.same_repository
+        and RELEASE_PLEASE_HEAD_RE.fullmatch(ctx.head_ref) is not None
+        and ctx.actor in RELEASE_PLEASE_ACTORS
+    )
 
 
 def _bootstrap_matches(ctx: PullRequestContext, exception: BootstrapException) -> bool:
@@ -306,6 +326,11 @@ def validate_pull_request(
     if ctx.base_ref == "main":
         if not ctx.same_repository:
             errors.append("Promotions into 'main' must come from this repository.")
+        elif _is_release_please_release(ctx):
+            # Version bump + changelog only. The release PR still has to satisfy
+            # every required check (build, release hygiene, licence, security),
+            # which is where the changelog, manifest and README rules live.
+            return errors
 
         generated = GENERATED_STAGED_RE.fullmatch(ctx.head_ref)
         is_allowed_head = ctx.head_ref == "staged" or generated is not None
