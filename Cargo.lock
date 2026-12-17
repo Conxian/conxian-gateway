@@ -1488,7 +1488,7 @@ dependencies = [
 
 [[package]]
 name = "conxian-cli"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "conxian-device"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "conxian_api"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "conxian_compliance"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1590,7 +1590,7 @@ dependencies = [
 
 [[package]]
 name = "conxian_core"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "conxian_engine"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "amplify",
  "anyhow",
@@ -2706,7 +2706,7 @@ dependencies = [
 
 [[package]]
 name = "gateway"
-version = "0.1.5"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",

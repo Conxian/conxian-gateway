@@ -12,7 +12,7 @@ members = [
 
 [workspace.package]
 rust-version = "1.100.0"
-version = "0.1.5"
+version = "0.2.0"
 edition = "2021"
 authors = ["Conxian Gateway Contributors"]
 license = "MIT"
