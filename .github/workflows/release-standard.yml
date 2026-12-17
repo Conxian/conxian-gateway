@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   release:
-    uses: Conxian/.github/.github/workflows/release-standard.yml@fd3ed44f0f49f93190e2e2f4252db087740aa8d8
+    uses: Conxian/.github/.github/workflows/release-standard.yml@09f53326f2987e65f60abdefd7c8342303f12171
     with:
       tag: ${{ inputs.tag || github.ref_name }}
       version: ${{ inputs.tag || github.ref_name }}
