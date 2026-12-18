@@ -90,3 +90,34 @@ Passing bar: at 10x concurrency, **error rate < 0.1%** and **p95 < 200 ms**
 `deploy-do.yml` is `workflow_dispatch` only. It is intentionally NOT triggered by
 promotion to `main`; a release is not a deployment until the workflow is dispatched
 with the intended ref.
+
+## 5. State durability across a restart
+
+Measured 2026-12-18 by reading the wiring and exercising it. A restart is a
+power loss, a deploy, or an OOM kill; the operator needs to know what survives.
+
+| State | Backing store | Survives a restart |
+|:---|:---|:---|
+| Settlement proposals | `SETTLEMENT_LOG_PATH` (JSON lines, fsync per write) | **Yes** — restored at startup, last 1000 |
+| Offline POS receipts | `offline_queue.db` (encrypted file) | **Yes** |
+| Tracked mempool state | `Persistence` backend (Tableland/Kwil) when configured | Yes if configured; otherwise memory only |
+| Audit events | `AUDIT_BACKEND=postgres` sink | Yes if configured |
+| Billing credit ledger | process memory | **No** |
+| Onboarding tenants and idempotency keys | process memory | **No** |
+| Lightning payment challenges | process memory | **No** — pending challenges fail closed |
+| Rate-limit windows | process memory | **No** — windows reset, which is safe |
+
+Settlement proposals used to live only in a `VecDeque`, so an accepted proposal
+vanished on restart with no record. They are now appended to a JSON-lines file
+and fsynced before the caller is acknowledged; a write failure returns
+`503 settlement_log_unavailable` and the proposal is **not** accepted (C3). A
+torn final line from a power loss is repaired on the next append, so it cannot
+swallow the record after it.
+
+Set `SETTLEMENT_LOG_PATH` to a durable volume in production. The default is the
+working directory, which is durable on the systemd host and ephemeral in a
+container without a mounted volume.
+
+Volatile state that remains volatile is listed above on purpose: a credit
+ledger or an idempotency key that disappears is a correctness problem, not a
+storage problem, and it needs a database decision rather than a file.
