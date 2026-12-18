@@ -440,7 +440,7 @@ impl ZkcVerifier {
                     end_to_end_id: Some(doc_hash.clone()),
                     settlement_amount: payload.total_amount.to_string(),
                     settlement_currency: payload.currency.clone(),
-                    settlement_date: "2026-08-20".to_string(),
+                    settlement_date: cre_dt_tm_now()[..10].to_string(),
                 },
                 raw_payload_hash: doc_hash.clone(),
                 industrial_intent: conxian_core::IndustrialIntent {
