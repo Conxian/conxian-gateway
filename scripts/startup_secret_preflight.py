@@ -6,6 +6,7 @@ or provider calls and does not authorize deployment, signing or settlement.
 """
 import argparse
 import json
+import math
 import os
 from typing import Mapping
 
@@ -61,7 +62,42 @@ def markdown_contract() -> str:
     return "\n".join(lines)
 
 
-def check(environment: Mapping[str, str]) -> dict:
+def secret_strength(value: str) -> dict:
+    """Estimate a secret's strength without returning or logging its value.
+
+    The estimate is ``length * log2(pool)`` where the pool is the character
+    classes actually used. It is a floor, not a proof: a long passphrase of
+    dictionary words scores high here and is still guessable.
+    """
+    trimmed = value.strip()
+    length = len(trimmed)
+    pool = 0
+    if any(c.islower() for c in trimmed):
+        pool += 26
+    if any(c.isupper() for c in trimmed):
+        pool += 26
+    if any(c.isdigit() for c in trimmed):
+        pool += 10
+    if any(not c.isalnum() for c in trimmed):
+        pool += 33
+    unique = len(set(trimmed))
+    bits = int(length * math.log2(pool)) if pool > 1 and unique > 2 else 0
+    return {"length": length, "estimatedBits": bits,
+            "strong": length >= 32 and bits >= 128}
+
+
+def weak_secrets(environment: Mapping[str, str], keys) -> list:
+    weak = []
+    for key in keys:
+        value = environment.get(key, "").strip()
+        if not value or value.startswith("sentinel_"):
+            continue
+        if not secret_strength(value)["strong"]:
+            weak.append(key)
+    return sorted(set(weak))
+
+
+def check(environment: Mapping[str, str], check_strength: bool = False) -> dict:
     required = list(REQUIRED)
     for mode, key in CONDITIONAL.items():
         if environment.get(mode, "").strip().lower() in ENABLED_MODES:
@@ -91,21 +127,28 @@ def check(environment: Mapping[str, str]) -> dict:
     right = environment.get("SETTLEMENT_INGRESS_SECRET", "").strip()
     if "FIAT_WEBHOOK_SECRET" in required and left and right and left == right:
         invalid.extend(("FIAT_WEBHOOK_SECRET", "SETTLEMENT_INGRESS_SECRET"))
+    weak = weak_secrets(environment, required) if check_strength else []
     return {"schemaVersion": 1, "scope": "startup-secret-presence-only",
-            "ready": not missing and not invalid, "requiredCount": len(required),
-            "missing": sorted(set(missing)), "invalid": sorted(set(invalid))}
+            "ready": not missing and not invalid and not weak,
+            "requiredCount": len(required),
+            "missing": sorted(set(missing)), "invalid": sorted(set(invalid)),
+            "strengthChecked": check_strength, "weak": weak}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--describe", action="store_true",
                         help="describe the source contract without reading environment values")
+    parser.add_argument("--strength", action="store_true",
+                        help="report weak required secrets by key name only")
+    parser.add_argument("--require-strength", action="store_true",
+                        help="fail when a required secret is below 32 characters or 128 estimated bits")
     args = parser.parse_args()
     if args.describe:
         print(json.dumps(describe(), sort_keys=True))
         return 0
     try:
-        result = check(os.environ)
+        result = check(os.environ, check_strength=args.strength or args.require_strength)
     except Exception:
         # Do not serialize exception messages or any environment contents.
         print('{"schemaVersion":1,"scope":"startup-secret-presence-only","ready":false,"error":"preflight-unavailable"}')
