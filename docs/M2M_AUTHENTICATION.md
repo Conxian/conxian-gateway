@@ -114,6 +114,17 @@ configuration are read back through a secret-safe channel; positive/negative
 protected-route journeys, rollback and soak are recorded. See
 [#896](https://github.com/Conxian/conxian-gateway/issues/896).
 
+Before enabling it, run the fail-closed preflight against the install file:
+
+```bash
+conxian-cli doctor --require-m2m --strength --env-file .env.production
+```
+
+`--require-m2m` fails while the mode is `legacy`; a `dual`/`jwt` mode fails
+unless `GATEWAY_JWT_SECRET` is at least 32 characters and an estimated 128 bits.
+`--strength` reports weak required secrets by key name only. Neither flag reads
+a provider secret or proves runtime readiness.
+
 ## See also
 
 - `conxius-platform` `docs/M2M_AUTHENTICATION.md` — the authoritative contract.
