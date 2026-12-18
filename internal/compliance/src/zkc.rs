@@ -339,13 +339,7 @@ impl ZkcVerifier {
                 .collect()
         };
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or_default();
-        let minutes = (now / 60) % 60;
-        let hours = (now / 3600) % 24;
-        let cre_dt_tm = format!("2026-08-07T{hours:02}:{minutes:02}:00");
+        let cre_dt_tm = cre_dt_tm_now();
 
         let msg_id = format!("pain001-{}", uuid::Uuid::new_v4());
         let pmt_inf_id = format!("pmt-{}", uuid::Uuid::new_v4());
@@ -446,7 +440,7 @@ impl ZkcVerifier {
                     end_to_end_id: Some(doc_hash.clone()),
                     settlement_amount: payload.total_amount.to_string(),
                     settlement_currency: payload.currency.clone(),
-                    settlement_date: "2026-08-20".to_string(),
+                    settlement_date: cre_dt_tm_now()[..10].to_string(),
                 },
                 raw_payload_hash: doc_hash.clone(),
                 industrial_intent: conxian_core::IndustrialIntent {
@@ -619,13 +613,7 @@ impl ZkcVerifier {
                 .collect()
         };
 
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or_default();
-        let minutes = (now / 60) % 60;
-        let hours = (now / 3600) % 24;
-        let cre_dt_tm = format!("2026-08-07T{hours:02}:{minutes:02}:00");
+        let cre_dt_tm = cre_dt_tm_now();
 
         let msg_id = format!("pacs008-{}", uuid::Uuid::new_v4());
         let instr_id = format!("instr-{}", uuid::Uuid::new_v4());
@@ -1474,5 +1462,61 @@ mod zkc_iso20022_tests {
         );
         assert!(!envelope.payload.sender.contains("Alice"));
         assert!(!envelope.payload.receiver.contains("Bob"));
+    }
+}
+
+/// ISO 20022 `CreDtTm` as `YYYY-MM-DDTHH:MM:SS` in UTC.
+fn cre_dt_tm_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    let (y, m, d) = civil_from_days((secs / 86_400) as i64);
+    let rem = secs % 86_400;
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
+}
+
+/// Days since the Unix epoch to a civil UTC date (Howard Hinnant's algorithm).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[cfg(test)]
+mod cre_dt_tm_tests {
+    use super::*;
+
+    #[test]
+    fn civil_dates_match_known_epochs() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(19_000), (2022, 1, 8));
+        assert_eq!(civil_from_days(20_454), (2026, 1, 1));
+        assert_eq!(civil_from_days(20_805), (2026, 12, 18));
+    }
+
+    #[test]
+    fn cre_dt_tm_is_the_current_utc_date_not_a_constant() {
+        let stamp = cre_dt_tm_now();
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_secs();
+        let (y, m, d) = civil_from_days((secs / 86_400) as i64);
+        assert!(stamp.starts_with(&format!("{y:04}-{m:02}-{d:02}T")), "{stamp}");
+        assert_eq!(stamp.len(), 19);
+        assert_ne!(&stamp[..10], "2026-08-07");
     }
 }
