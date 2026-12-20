@@ -29,7 +29,7 @@
 - `LIQUIDITY_LEASE_ENABLED` mounts the read-only policy/quote routes; default off. `LIQUIDITY_LEASE_POLICY_JSON` overrides the conservative default.
 
 ## Current State
-- **Version**: v0.1.5 (Cargo.toml)
+- **Version**: v0.2.0 (Cargo.toml)
 - **lib-conxian-core**: v0.3.3 line (pinned by exact full-SHA `rev` to the `dev` commit after the v0.3.3 tag; published to crates.io)
 - **Dependency**: `lib-conxian-core = { git = "https://github.com/Conxian/lib-conxian-core", rev = "f1b651967b3b9dcd67cc50745207bc556bf6f3a0" }` (exact full-SHA pin; the direct-source policy prohibits `tag` declarations)
 - **Rust toolchain**: 1.100.0 effective floor (workspace baseline; `rust-toolchain.toml`, `Cargo.toml` `rust-version`, and all CI workflows pin 1.100.0)

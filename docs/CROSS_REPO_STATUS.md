@@ -1,14 +1,14 @@
 # Conxian Organizational Cross-Repository Status Dashboard
 
-**Last Updated:** September 16, 2026
-**Baseline Version:** v0.1.5
+**Last Updated:** December 20, 2026
+**Baseline Version:** v0.2.0
 
 ## Repository Status Matrix
 
 | Repository | Role / Layer | Status | Primary Audit Findings / Notes |
 |---|---|---|---|
-| **lib-conxian-core** | L3 Core Primitives | ✅ Aligned (v0.3.3 / v0.1.5) | Shared types, MuSig2, DLC primitives, DePIN machine identities. |
-| **conxian-gateway** | L1 Critical Gateway | ✅ Active (v0.1.5) | ISO 20022 XML normalizer, OData v4 callbacks, mBridge/Canton adapters. |
+| **lib-conxian-core** | L3 Core Primitives | ✅ Aligned (core v0.3.3; gateway v0.2.0) | Shared types, MuSig2, DLC primitives, DePIN machine identities. |
+| **conxian-gateway** | L1 Critical Gateway | ✅ Active (v0.2.0) | ISO 20022 XML normalizer, OData v4 callbacks, mBridge/Canton adapters. |
 | **conxian-nexus** | L1 Critical Protocol | ✅ Aligned | Protocol state indexer and cross-chain state proof coordinator. |
 | **conxius-enclave-sdk**| L3 Enclave SDK | ✅ Aligned | KMS/HSM hardware key abstraction and non-custodial signing. |
 | **conxius-platform**  | L3 Orchestration | ✅ Audited | Deployment orchestration clean of non-sovereign dependencies. |
