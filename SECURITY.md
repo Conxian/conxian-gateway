@@ -10,8 +10,8 @@ Security updates and vulnerability patches are actively produced for the followi
 
 | Version | Supported | Security Patch Policy |
 | :--- | :--- | :--- |
-| **`v0.1.5`** (or `main`) |  **Active** | Full security maintenance, high-priority patch releases. |
-| **`v0.1.4`** and earlier | ❌ **End of Life** | Unsupported. Operators must upgrade to `v0.1.5` or later. |
+| **`main`** (Cargo.toml `0.2.0`; `v0.2.0` tag pending) |  **Active** | Full security maintenance, high-priority patch releases. |
+| **`v0.1.5`** and earlier | ❌ **End of Life** | Unsupported. Operators must upgrade to `0.2.0` (from `main`) or later. |
 
 ---
 

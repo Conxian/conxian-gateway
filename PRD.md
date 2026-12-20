@@ -39,7 +39,7 @@ Conxian is designed to capture the Total Addressable Market (TAM) of Bitcoin-nat
 - [x] R25: ISO 20022 Egress Support (Status: Complete)
 - [x] R26: BitVM Attestation Verification (Status: Complete)
 - [x] R27: Fiat Webhook Verification (Status: Complete)
-- [x] R28: Production Fiat On-Ramp Integration (Status: Complete)
+- [x] R28: Production Fiat On-Ramp Integration (Status: Code complete; provider modes are disabled by default and production acceptance remains under #466)
 - [x] R29: Global Stateless OTP Messaging (Status: Complete)
 - [x] R30: Specialized NTT Relayer Deployment (Status: Complete)
 - [x] R31: Conxian Job Card Schema (CJCS) v2.0 Integration (Status: Complete)
