@@ -20,6 +20,7 @@ pub mod counters;
 pub mod credit_ledger;
 pub mod device;
 pub mod discovery;
+pub mod facilitator;
 pub mod fiat;
 pub mod handlers;
 pub mod l402;

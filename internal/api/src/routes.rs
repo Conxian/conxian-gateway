@@ -200,6 +200,10 @@ pub fn configure_routes(
             Router::new(),
             crate::route_registry::PUBLIC_BILLING_ROUTES,
         ))
+        .merge(crate::route_registry::mount_all(
+            Router::new(),
+            crate::route_registry::FACILITATOR_ROUTES,
+        ))
         // Card checkout: returns a Paystack hosted-checkout URL stamped with the
         // tenant. The price is server-side; the request names only a tenant and
         // an email. 503 when the rail has no plan and no amount.
