@@ -321,13 +321,6 @@ fn sample_shadow_observation() -> BitcoinCoreShadowObservation {
             max_fee_rate_sat_vb: 100.0,
             fee_rate_percentiles_sat_vb: [1.0, 2.0, 3.0, 4.0, 5.0],
         }),
-        deployment: DeploymentObservation {
-            source_scope: DeploymentSourceScope::BitcoinCoreConfiguredEndpoint,
-            status: DeploymentObservationStatus::NotExposed,
-            observed_alias: None,
-            reported_state: None,
-            error_category: None,
-        },
         route_confidence: None,
     }
 }
