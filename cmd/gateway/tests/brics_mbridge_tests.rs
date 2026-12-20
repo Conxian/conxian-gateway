@@ -214,6 +214,7 @@ async fn test_ingress_mbridge_api_route() {
     let adapter = LightningAdapter::new(Arc::new(DummyBackend));
 
     let state = AppState {
+        counters: std::sync::Arc::new(conxian_api::RequestCounters::default()),
         coordinator: None,
         shared: state_shared,
         persistence: None,

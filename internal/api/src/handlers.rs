@@ -252,15 +252,17 @@ pub async fn get_state(State(state): State<AppState>) -> Json<Value> {
 }
 
 pub async fn get_metrics(State(state): State<AppState>) -> Json<Value> {
+    let counters = state.counters.snapshot();
     let s = state.shared.read().expect("lock poisoned");
     Json(json!({
-        "health_requests": s.metrics.health_requests,
-        "state_requests": s.metrics.state_requests,
-        "metrics_requests": s.metrics.metrics_requests,
-        "verification_requests": s.metrics.verification_requests,
-        "verification_success": s.metrics.verification_success,
-        "verification_failure": s.metrics.verification_failure,
-        "total_requests": s.metrics.total_requests,
+        "health_requests": counters.health,
+        "state_requests": counters.state,
+        "metrics_requests": counters.metrics,
+        "verification_requests": counters.verification_requests,
+        "verification_success": counters.verification_success,
+        "verification_failure": counters.verification_failure,
+        "total_requests": counters.total,
+        "audit_events_dropped": crate::audit::dropped_total(),
         "trust_policy_allow": s.metrics.trust_policy_allow,
         "trust_policy_block": s.metrics.trust_policy_block,
         "treasury_data_status": "unavailable",
@@ -309,6 +311,7 @@ pub async fn get_mempool_telemetry(
 }
 
 pub async fn get_prometheus_metrics(State(state): State<AppState>) -> Response<String> {
+    let counters = state.counters.snapshot();
     let mut body = {
         let s = state.shared.read().expect("lock poisoned");
         format!(
@@ -338,16 +341,20 @@ pub async fn get_prometheus_metrics(State(state): State<AppState>) -> Response<S
          conxian_bitcoin_height {btc_height}\n\
          # HELP conxian_stacks_height Stacks block height gauge.\n\
          # TYPE conxian_stacks_height gauge\n\
-         conxian_stacks_height {stx_height}\n",
-            total = s.metrics.total_requests,
-            health = s.metrics.health_requests,
-            verify = s.metrics.verification_requests,
-            verify_ok = s.metrics.verification_success,
-            verify_fail = s.metrics.verification_failure,
+         conxian_stacks_height {stx_height}\n\
+         # HELP conxian_audit_events_dropped_total Audit events dropped because the sink could not keep up.\n\
+         # TYPE conxian_audit_events_dropped_total counter\n\
+         conxian_audit_events_dropped_total {audit_dropped}\n",
+            total = counters.total,
+            health = counters.health,
+            verify = counters.verification_requests,
+            verify_ok = counters.verification_success,
+            verify_fail = counters.verification_failure,
             trust_allow = s.metrics.trust_policy_allow,
             trust_block = s.metrics.trust_policy_block,
             btc_height = s.bitcoin.height,
             stx_height = s.stacks.height,
+            audit_dropped = crate::audit::dropped_total(),
         )
     };
     body.push_str(
@@ -1286,11 +1293,21 @@ pub async fn verify_attestation(
     };
 
     match result {
-        Ok(_) => Ok(Json(json!({ "status": "verified" }))),
-        Err(e) => Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
-        )),
+        Ok(_) => {
+            state
+                .counters
+                .record_verification(crate::counters::VerificationOutcome::Success);
+            Ok(Json(json!({ "status": "verified" })))
+        }
+        Err(e) => {
+            state
+                .counters
+                .record_verification(crate::counters::VerificationOutcome::Failure);
+            Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
+            ))
+        }
     }
 }
 
@@ -1555,12 +1572,29 @@ pub async fn verify_state_proof(
     }
 
     match state.verifier.verify_state_proof(&chain, payload).await {
-        Ok(verified) => Ok(Json(json!({ "chain": chain, "verified": verified }))),
+        Ok(verified) => {
+            // `Ok(false)` is a completed verification that rejected the claim;
+            // it must count as a failure, not as a success.
+            let outcome = if verified {
+                crate::counters::VerificationOutcome::Success
+            } else {
+                crate::counters::VerificationOutcome::Failure
+            };
+            state.counters.record_verification(outcome);
+            Ok(Json(json!({ "chain": chain, "verified": verified })))
+        }
+        // No verifier is configured for this chain, so no verification was
+        // attempted and nothing is counted.
         Err(ConxianError::VerifierUnavailable) => Err(verifier_unavailable_response(&chain)),
-        Err(e) => Err((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
-        )),
+        Err(e) => {
+            state
+                .counters
+                .record_verification(crate::counters::VerificationOutcome::Failure);
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
+            ))
+        }
     }
 }
 

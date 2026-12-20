@@ -220,6 +220,7 @@ fn setup_app_with_lightning_and_persistence(
     });
 
     let app_state = AppState {
+        counters: std::sync::Arc::new(conxian_api::RequestCounters::default()),
         coordinator: None,
         shared: state,
         persistence,
@@ -3053,18 +3054,31 @@ async fn test_musig2_aggregate_keys_rejects_invalid_points() {
 #[tokio::test]
 async fn test_prometheus_metrics_endpoint() {
     let state = Arc::new(RwLock::new(GatewayState::default()));
-    // Pre-seed some metrics to verify they appear
     {
         let mut s = state.write().unwrap();
-        s.metrics.total_requests = 42;
-        s.metrics.health_requests = 10;
-        s.metrics.verification_success = 5;
         s.metrics.treasury_balance_btc = 1_050_000_000;
         s.metrics.syi_index = 0.078;
         s.bitcoin.height = 850_000;
         s.stacks.height = 175_000;
     }
     let app = setup_app(state);
+
+    // Drive one real request through the router. Request counters are atomics
+    // incremented by the middleware, so they must be exercised rather than
+    // pre-seeded: seeding the old `Metrics` fields would pass even when the
+    // middleware never saw the route.
+    let probe = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/health")
+                .method("GET")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(probe.status(), StatusCode::OK);
 
     let response = app
         .oneshot(
@@ -3084,14 +3098,64 @@ async fn test_prometheus_metrics_endpoint() {
     // Verify Prometheus text format
     assert!(body.contains("# HELP conxian_requests_total"));
     assert!(body.contains("# TYPE conxian_requests_total counter"));
-    assert!(body.contains("conxian_requests_total 42"));
-    assert!(body.contains("conxian_health_requests_total 10"));
-    assert!(body.contains("conxian_verification_success_total 5"));
+    assert!(body.contains("conxian_requests_total 1"));
+    assert!(body.contains("conxian_health_requests_total 1"));
+    assert!(body.contains("conxian_verification_success_total 0"));
+    assert!(body.contains("conxian_audit_events_dropped_total 0"));
     assert!(body.contains("conxian_treasury_data_available 0"));
     assert!(!body.contains("conxian_treasury_balance_btc"));
     assert!(!body.contains("conxian_syi_index"));
     assert!(body.contains("conxian_bitcoin_height 850000"));
     assert!(body.contains("conxian_stacks_height 175000"));
+}
+
+/// Regression for the layer-order defect: `Router::layer` only wraps routes
+/// registered before the call. With the tracker layered ahead of the `/api/v1`
+/// nest, no request to the API surface was ever counted.
+#[tokio::test]
+async fn test_request_counter_covers_api_v1_routes() {
+    let state = Arc::new(RwLock::new(GatewayState::default()));
+    let app = setup_app(state);
+
+    let probe = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/chains/rpc")
+                .method("GET")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(probe.status(), StatusCode::OK);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/metrics")
+                .method("GET")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = String::from_utf8(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+
+    assert!(
+        body.contains("conxian_requests_total 1"),
+        "API request was not counted; /metrics body:\n{body}"
+    );
 }
 
 // ============================================================

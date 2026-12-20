@@ -100,6 +100,10 @@ pub struct ChainState {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Metrics {
+    // Request and verification counts are recorded in
+    // `conxian_api::RequestCounters` so the request middleware can update them
+    // without taking the state lock. These fields are retained for wire
+    // compatibility with persisted state and are no longer written.
     pub health_requests: u64,
     pub state_requests: u64,
     pub metrics_requests: u64,
