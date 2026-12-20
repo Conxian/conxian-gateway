@@ -654,6 +654,35 @@ fn http_client() -> reqwest::Client {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn rotate_key_handler_refuses_without_a_store_and_mints_with_one() {
+        let ctx = TenantContext {
+            tenant_id: "tenant-rotate".to_string(),
+            tier: "business".to_string(),
+        };
+        let configured = KEY_STORE.get().is_some();
+        let result = rotate_key_handler(Extension(ctx)).await;
+
+        if configured {
+            let axum::Json(body) = result.expect("a configured store must mint");
+            let key = body["api_key"].as_str().unwrap_or_default();
+            assert!(!key.is_empty(), "minting must return key material");
+            assert_eq!(body["tenant_id"], "tenant-rotate");
+            let endpoint = body["endpoint_url"].as_str().unwrap_or_default();
+            assert!(
+                endpoint.contains("tenant-rotate"),
+                "endpoint must address the rotating tenant, got {endpoint}"
+            );
+        } else {
+            let (status, message) = result.expect_err("no store must refuse");
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert!(
+                message.contains("not configured"),
+                "refusal must name the cause, got {message}"
+            );
+        }
+    }
+
     fn config(plan: Option<&str>, amount: Option<i64>) -> CheckoutConfig {
         CheckoutConfig {
             secret_key: "sk_test_x".to_string(),

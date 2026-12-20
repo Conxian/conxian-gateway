@@ -1256,6 +1256,24 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn managed_account_handler_is_scoped_to_the_authenticated_tenant() {
+        let ctx = TenantContext {
+            tenant_id: "tenant-account-scope".to_string(),
+            tier: "business".to_string(),
+        };
+        let axum::Json(resp) = managed_account_handler(Extension(ctx)).await;
+        assert_eq!(resp["tenant_id"], "tenant-account-scope");
+        assert_eq!(resp["tier"], "business");
+        let endpoint = resp["endpoint_url"]
+            .as_str()
+            .expect("account view carries an endpoint");
+        assert!(
+            endpoint.contains("tenant-account-scope"),
+            "endpoint must address the caller's tenant, got {endpoint}"
+        );
+    }
+
+    #[tokio::test]
     async fn balance_handler_is_scoped_to_the_authenticated_tenant() {
         let ctx = TenantContext {
             tenant_id: "tenant-balance-scope".to_string(),
