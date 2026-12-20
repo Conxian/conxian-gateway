@@ -3,9 +3,9 @@
   "issue": "conxian-gateway#1196",
   "summary": {
     "router_blocks": 6,
-    "mounted_operations": 142,
-    "openapi_paths": 39,
-    "openapi_operations": 41,
+    "mounted_operations": 145,
+    "openapi_paths": 42,
+    "openapi_operations": 44,
     "published_not_mounted": 0,
     "gated_operations": 13,
     "registered_not_live": 9,

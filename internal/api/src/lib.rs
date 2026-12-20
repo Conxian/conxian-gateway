@@ -19,6 +19,7 @@ pub mod contribution_store;
 pub mod credit_ledger;
 pub mod device;
 pub mod discovery;
+pub mod facilitator;
 pub mod fiat;
 pub mod handlers;
 pub mod l402;
