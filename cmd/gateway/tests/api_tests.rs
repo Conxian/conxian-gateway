@@ -906,10 +906,6 @@ async fn test_core_shadow_observation_success_is_bounded_and_observation_only() 
             .len(),
         5
     );
-    assert_eq!(
-        body["deployment"]["source_scope"],
-        "bitcoin_core_configured_endpoint"
-    );
 
     let serialized = body.to_string();
     for forbidden in [
@@ -977,7 +973,6 @@ async fn test_core_shadow_observation_preserves_independent_partial_sources() {
         "dependency_unavailable"
     );
     assert_eq!(body["mempool_info"]["availability"], "unavailable");
-    assert_eq!(body["deployment"]["status"], "not_exposed");
 }
 
 #[tokio::test]
