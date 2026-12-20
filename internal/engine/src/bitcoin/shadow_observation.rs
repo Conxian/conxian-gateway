@@ -21,11 +21,6 @@ const BLOCK_STATS_FIELDS: [&str; 9] = [
     "maxfeerate",
     "feerate_percentiles",
 ];
-const DEPLOYMENT_ALIASES: [(&str, DeploymentAlias); 2] = [
-    ("reduced_data", DeploymentAlias::ReducedData),
-    ("bip110", DeploymentAlias::Bip110),
-];
-
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ObservationAvailability {
@@ -153,53 +148,9 @@ pub struct CoreBestBlockStats {
     pub fee_rate_percentiles_sat_vb: [f64; 5],
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DeploymentObservationStatus {
-    Observed,
-    NotExposed,
-    Unsupported,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DeploymentAlias {
-    ReducedData,
-    Bip110,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DeploymentReportedState {
-    Defined,
-    Started,
-    LockedIn,
-    Active,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DeploymentSourceScope {
-    BitcoinCoreConfiguredEndpoint,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct DeploymentObservation {
-    pub source_scope: DeploymentSourceScope,
-    pub status: DeploymentObservationStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub observed_alias: Option<DeploymentAlias>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reported_state: Option<DeploymentReportedState>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error_category: Option<ObservationErrorCategory>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 /// Tracks the confidence and calibration metadata for shadow-observed data
-/// used in fee-bump decisions, route selection, and BIP-110 deployment tracking.
+/// used in fee-bump decisions and route selection.
 ///
 /// See [#245](https://github.com/Conxian/conxian-gateway/issues/245).
 pub struct RouteConfidence {
@@ -231,7 +182,6 @@ pub struct BitcoinCoreShadowObservation {
     pub fee_estimates: [FeeEstimateObservation; 3],
     pub mempool_info: SourceObservation<CoreMempoolInfo>,
     pub best_block_stats: SourceObservation<CoreBestBlockStats>,
-    pub deployment: DeploymentObservation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_confidence: Option<RouteConfidence>,
 }
@@ -499,32 +449,6 @@ impl BitcoinCoreShadowObserverClient {
         }
     }
 
-    async fn observe_deployment(&self) -> DeploymentObservation {
-        deployment_from_rpc_result(
-            self.shadow_rpc_call("getdeploymentinfo", "getdeploymentinfo", vec![])
-                .await,
-        )
-    }
-}
-
-fn deployment_from_rpc_result(result: Result<Value, RpcCallFailure>) -> DeploymentObservation {
-    match result {
-        Ok(value) => parse_deployment_info(&value),
-        Err(RpcCallFailure::MethodNotFound) => DeploymentObservation {
-            source_scope: DeploymentSourceScope::BitcoinCoreConfiguredEndpoint,
-            status: DeploymentObservationStatus::Unsupported,
-            observed_alias: None,
-            reported_state: None,
-            error_category: None,
-        },
-        Err(RpcCallFailure::Category(category)) => DeploymentObservation {
-            source_scope: DeploymentSourceScope::BitcoinCoreConfiguredEndpoint,
-            status: DeploymentObservationStatus::Unknown,
-            observed_alias: None,
-            reported_state: None,
-            error_category: Some(category),
-        },
-    }
 }
 
 #[async_trait]
@@ -544,7 +468,6 @@ impl BitcoinCoreShadowObserver for BitcoinCoreShadowObserverClient {
             estimate_6,
             estimate_12,
             mempool_info,
-            deployment,
         ) = tokio::join!(
             self.observe_network_info(),
             self.observe_blockchain_info(),
@@ -552,7 +475,6 @@ impl BitcoinCoreShadowObserver for BitcoinCoreShadowObserverClient {
             self.observe_fee_estimate(SHADOW_FEE_TARGETS[1]),
             self.observe_fee_estimate(SHADOW_FEE_TARGETS[2]),
             self.observe_mempool_info(),
-            self.observe_deployment(),
         );
         let best_block_stats = self.observe_block_stats(&blockchain_info).await;
 
@@ -562,7 +484,6 @@ impl BitcoinCoreShadowObserver for BitcoinCoreShadowObserverClient {
             fee_estimates: [estimate_2, estimate_6, estimate_12],
             mempool_info,
             best_block_stats,
-            deployment,
             route_confidence: Some(RouteConfidence {
                 observed_at_unix: network_info.observed_at_unix,
                 source_freshness_ms: estimate_2
@@ -772,66 +693,6 @@ fn parse_block_stats(
     }))
 }
 
-fn parse_deployment_info(value: &Value) -> DeploymentObservation {
-    let Some(object) = value.as_object() else {
-        return unknown_deployment(ObservationErrorCategory::InvalidResponse);
-    };
-    let Some(deployments) = object.get("deployments").and_then(Value::as_object) else {
-        return unknown_deployment(ObservationErrorCategory::InvalidResponse);
-    };
-
-    for (key, alias) in DEPLOYMENT_ALIASES {
-        let Some(raw_deployment) = deployments.get(key) else {
-            continue;
-        };
-        let Some(deployment) = raw_deployment.as_object() else {
-            return unknown_deployment(ObservationErrorCategory::InvalidResponse);
-        };
-        let reported_state = deployment
-            .get("bip9")
-            .and_then(Value::as_object)
-            .and_then(|bip9| bip9.get("status"))
-            .and_then(Value::as_str)
-            .and_then(parse_reported_state);
-        return DeploymentObservation {
-            source_scope: DeploymentSourceScope::BitcoinCoreConfiguredEndpoint,
-            status: DeploymentObservationStatus::Observed,
-            observed_alias: Some(alias),
-            reported_state,
-            error_category: None,
-        };
-    }
-
-    DeploymentObservation {
-        source_scope: DeploymentSourceScope::BitcoinCoreConfiguredEndpoint,
-        status: DeploymentObservationStatus::NotExposed,
-        observed_alias: None,
-        reported_state: None,
-        error_category: None,
-    }
-}
-
-fn unknown_deployment(category: ObservationErrorCategory) -> DeploymentObservation {
-    DeploymentObservation {
-        source_scope: DeploymentSourceScope::BitcoinCoreConfiguredEndpoint,
-        status: DeploymentObservationStatus::Unknown,
-        observed_alias: None,
-        reported_state: None,
-        error_category: Some(category),
-    }
-}
-
-fn parse_reported_state(raw: &str) -> Option<DeploymentReportedState> {
-    match raw {
-        "defined" => Some(DeploymentReportedState::Defined),
-        "started" => Some(DeploymentReportedState::Started),
-        "locked_in" => Some(DeploymentReportedState::LockedIn),
-        "active" => Some(DeploymentReportedState::Active),
-        "failed" => Some(DeploymentReportedState::Failed),
-        _ => None,
-    }
-}
-
 fn parse_u64(value: Option<&Value>) -> Result<u64, ObservationErrorCategory> {
     value
         .and_then(Value::as_u64)
@@ -979,7 +840,6 @@ mod tests {
                 "minrelaytxfee": 0.00001,
                 "unbroadcastcount": 0
             }),
-            "getdeploymentinfo" => json!({ "deployments": {} }),
             "getblockstats" => json!({
                 "height": 101,
                 "blockhash": HASH,
@@ -1099,52 +959,6 @@ mod tests {
     }
 
     #[test]
-    fn deployment_observation_uses_exact_aliases_and_closed_states() {
-        let observed = parse_deployment_info(&json!({
-            "deployments": { "reduced_data": { "bip9": { "status": "started" } } }
-        }));
-        assert_eq!(observed.status, DeploymentObservationStatus::Observed);
-        assert_eq!(observed.observed_alias, Some(DeploymentAlias::ReducedData));
-        assert_eq!(
-            observed.reported_state,
-            Some(DeploymentReportedState::Started)
-        );
-
-        let not_exposed = parse_deployment_info(&json!({
-            "deployments": { "reduced-data": {}, "BIP110": {} }
-        }));
-        assert_eq!(not_exposed.status, DeploymentObservationStatus::NotExposed);
-
-        let malformed = parse_deployment_info(&json!({ "deployments": [] }));
-        assert_eq!(malformed.status, DeploymentObservationStatus::Unknown);
-        assert_eq!(
-            malformed.error_category,
-            Some(ObservationErrorCategory::InvalidResponse)
-        );
-
-        let malformed_alias = parse_deployment_info(&json!({ "deployments": { "bip110": true } }));
-        assert_eq!(malformed_alias.status, DeploymentObservationStatus::Unknown);
-    }
-
-    #[test]
-    fn deployment_method_not_found_is_classified_as_unsupported_input() {
-        let body = json!({
-            "result": null,
-            "error": { "code": -32601, "message": "not included in output" },
-            "id": "conxian-shadow-observer"
-        });
-        let failure = parse_rpc_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &serde_json::to_vec(&body).unwrap(),
-        )
-        .unwrap_err();
-        assert_eq!(failure, RpcCallFailure::MethodNotFound);
-        let observation = deployment_from_rpc_result(Err(failure));
-        assert_eq!(observation.status, DeploymentObservationStatus::Unsupported);
-        assert_eq!(observation.error_category, None);
-    }
-
-    #[test]
     fn rpc_response_missing_id_is_invalid() {
         let failure = parse_rpc_response(
             StatusCode::OK,
@@ -1205,7 +1019,7 @@ mod tests {
 
     #[tokio::test]
     async fn wire_contract_uses_fixed_methods_params_fields_and_basic_auth() {
-        let (url, mut requests, server) = spawn_standard_server(8).await;
+        let (url, mut requests, server) = spawn_standard_server(7).await;
         let username = ["shadow", "test", "user"].join("-");
         let password = ["shadow", "test", "password"].join("-");
         let expected_auth = expected_test_basic_auth(&username, &password);
@@ -1235,13 +1049,12 @@ mod tests {
             );
             captured.push(request.body);
         }
-        assert_eq!(captured.len(), 8);
+        assert_eq!(captured.len(), 7);
 
         for method in [
             "getnetworkinfo",
             "getblockchaininfo",
             "getmempoolinfo",
-            "getdeploymentinfo",
         ] {
             let request = captured
                 .iter()
@@ -1454,39 +1267,6 @@ mod tests {
             ObservationAvailability::Observed
         );
         server.abort();
-    }
-
-    #[tokio::test]
-    async fn http_error_json_rpc_method_not_found_remains_unsupported() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let request = read_request(&mut stream).await;
-            assert_eq!(request.body["method"], "getdeploymentinfo");
-            write_json_response(
-                &mut stream,
-                "500 Internal Server Error",
-                &json!({
-                    "result": null,
-                    "error": { "code": -32601, "message": "Method not found" },
-                    "id": "conxian-shadow-observer"
-                }),
-            )
-            .await;
-        });
-        let client = BitcoinCoreShadowObserverClient::new_with_transport_limits(
-            &url,
-            "",
-            "",
-            test_limits(Duration::from_millis(250), 4096),
-        )
-        .unwrap();
-
-        let deployment = client.observe_deployment().await;
-        assert_eq!(deployment.status, DeploymentObservationStatus::Unsupported);
-        assert_eq!(deployment.error_category, None);
-        server.await.unwrap();
     }
 
     #[test]

@@ -16,8 +16,7 @@ pub use rpc::{BitcoinRpc, BitcoinRpcClient, EsploraRpc};
 pub use shadow_observation::{
     BitcoinCoreShadowObservation, BitcoinCoreShadowObserver, BitcoinCoreShadowObserverClient,
     CalibrationMeta, CoreBestBlockStats, CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo,
-    DeploymentAlias, DeploymentObservation, DeploymentObservationStatus, DeploymentReportedState,
-    DeploymentSourceScope, FeeEstimateAvailability, FeeEstimateObservation, FeeRateUnit,
+    FeeEstimateAvailability, FeeEstimateObservation, FeeRateUnit,
     ObservationAvailability, ObservationErrorCategory, RouteConfidence, ShadowObserverFailure,
     SourceObservation, SHADOW_FEE_TARGETS,
 };

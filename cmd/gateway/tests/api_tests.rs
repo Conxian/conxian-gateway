@@ -20,8 +20,7 @@ use conxian_core::{
 use conxian_engine::PapssAdapter;
 use conxian_engine::{
     BitcoinCoreShadowObservation, BitcoinCoreShadowObserver, CoreBestBlockStats,
-    CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, DeploymentObservation,
-    DeploymentObservationStatus, DeploymentSourceScope, FeeEstimateAvailability,
+    CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, FeeEstimateAvailability,
     FeeEstimateObservation, FeeRateUnit, ObservationAvailability, ObservationErrorCategory,
     ShadowObserverFailure, SourceObservation,
 };
@@ -322,13 +321,6 @@ fn sample_shadow_observation() -> BitcoinCoreShadowObservation {
             max_fee_rate_sat_vb: 100.0,
             fee_rate_percentiles_sat_vb: [1.0, 2.0, 3.0, 4.0, 5.0],
         }),
-        deployment: DeploymentObservation {
-            source_scope: DeploymentSourceScope::BitcoinCoreConfiguredEndpoint,
-            status: DeploymentObservationStatus::NotExposed,
-            observed_alias: None,
-            reported_state: None,
-            error_category: None,
-        },
         route_confidence: None,
     }
 }
@@ -915,10 +907,6 @@ async fn test_core_shadow_observation_success_is_bounded_and_observation_only() 
             .len(),
         5
     );
-    assert_eq!(
-        body["deployment"]["source_scope"],
-        "bitcoin_core_configured_endpoint"
-    );
 
     let serialized = body.to_string();
     for forbidden in [
@@ -986,7 +974,6 @@ async fn test_core_shadow_observation_preserves_independent_partial_sources() {
         "dependency_unavailable"
     );
     assert_eq!(body["mempool_info"]["availability"], "unavailable");
-    assert_eq!(body["deployment"]["status"], "not_exposed");
 }
 
 #[tokio::test]
