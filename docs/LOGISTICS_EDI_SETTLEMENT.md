@@ -11,7 +11,7 @@ The gateway accepts an EDI purchase order on two POST routes:
 - `/ingress/edi`
 - `/supply/edi`
 
-Both call `ingress_edi_purchase_order` in `internal/api/src/handlers.rs`.
+Both call `ingress_edi_purchase_order` in `internal/api/src/handlers.rs`. Both are mounted under `/api/v1` (for example `/api/v1/supply/edi`).
 
 ## Handler sequence
 
@@ -71,7 +71,7 @@ Those belong to the market `LogisticsSurface` (`conxian_market`, #547/#548) and 
 
 ## Evidence boundary
 
-The code and integration tests exist. This document records the route and its limits; it does not claim a production EDI partner, a carrier integration or a delivery SLA.
+The code and integration tests exist. Integration coverage: `test_enterprise_workflow_3_logistics_edi_purchase_order` in `cmd/gateway/tests/enterprise_integration_tests.rs`. This document records the route and its limits; it does not claim a production EDI partner, a carrier integration or a delivery SLA.
 
 ## Related
 
