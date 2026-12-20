@@ -708,6 +708,137 @@ async fn test_get_metrics_authorized() {
 }
 
 #[tokio::test]
+async fn test_verify_attestation_resolves_its_admission() {
+    let state = Arc::new(RwLock::new(GatewayState::default()));
+    let app = setup_app(state.clone());
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/verify")
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", TEST_TOKEN))
+                .header("x-402-payment", TEST_X402_PROOF)
+                .header("Content-Type", "application/json")
+                .body(Body::from(make_attestation_header("device-1", "payload-1")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    // Whether the attestation verifies is not the point: an admission must
+    // always leave a resolved outcome behind.
+    assert!(response.status().is_success() || response.status().is_client_error());
+    let metrics = state.read().unwrap().metrics.clone();
+    assert_eq!(metrics.verification_requests, 1);
+    assert_eq!(
+        metrics.verification_success + metrics.verification_failure,
+        1
+    );
+}
+
+#[tokio::test]
+async fn test_verify_attestation_refusal_is_not_an_admission() {
+    let state = Arc::new(RwLock::new(GatewayState::default()));
+    let app = setup_app(state.clone());
+
+    let body = serde_json::json!({
+        "BitVm": {
+            "prover_id": "prover-1",
+            "commitment_hash": "aa",
+            "state_root": "bb"
+        }
+    })
+    .to_string();
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/verify")
+                .method("POST")
+                .header("Authorization", format!("Bearer {}", TEST_TOKEN))
+                .header("x-402-payment", TEST_X402_PROOF)
+                .header("Content-Type", "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert!(response.status().is_client_error() || response.status().is_server_error());
+    assert_eq!(state.read().unwrap().metrics.verification_requests, 0);
+}
+
+#[tokio::test]
+async fn test_metrics_report_verification_conservation() {
+    let state = Arc::new(RwLock::new(GatewayState::default()));
+    {
+        let mut current = state.write().unwrap();
+        current.metrics.verification_requests = 12;
+        current.metrics.verification_success = 9;
+        current.metrics.verification_failure = 2;
+    }
+    let app = setup_app(state);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/metrics")
+                .header("Authorization", format!("Bearer {}", TEST_TOKEN))
+                .header("x-402-payment", TEST_X402_PROOF)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+    let spiral = &body["verification_spiral"];
+    assert_eq!(spiral["arrivals"], 12);
+    assert_eq!(spiral["completed"], 9);
+    assert_eq!(spiral["failed"], 2);
+    assert_eq!(spiral["residual"], 1);
+    assert_eq!(spiral["equilibrium"], "backlog");
+}
+
+#[tokio::test]
+async fn test_prometheus_reports_verification_in_flight() {
+    let state = Arc::new(RwLock::new(GatewayState::default()));
+    {
+        let mut current = state.write().unwrap();
+        current.metrics.verification_requests = 12;
+        current.metrics.verification_success = 9;
+        current.metrics.verification_failure = 2;
+    }
+    let app = setup_app(state);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/metrics")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = String::from_utf8(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(body.contains("conxian_verification_in_flight 1"), "{body}");
+}
+
+#[tokio::test]
 async fn test_get_sovereign_yield_index_reports_unavailable() {
     let state = Arc::new(RwLock::new(GatewayState::default()));
     {

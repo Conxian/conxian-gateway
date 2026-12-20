@@ -253,6 +253,12 @@ pub async fn get_state(State(state): State<AppState>) -> Json<Value> {
 
 pub async fn get_metrics(State(state): State<AppState>) -> Json<Value> {
     let s = state.shared.read().expect("lock poisoned");
+    let verification_spiral =
+        conxian_engine::VerificationSpiral::observe(conxian_engine::VerificationCounters {
+            arrivals: s.metrics.verification_requests,
+            completed: s.metrics.verification_success,
+            failed: s.metrics.verification_failure,
+        });
     Json(json!({
         "health_requests": s.metrics.health_requests,
         "state_requests": s.metrics.state_requests,
@@ -263,6 +269,7 @@ pub async fn get_metrics(State(state): State<AppState>) -> Json<Value> {
         "total_requests": s.metrics.total_requests,
         "trust_policy_allow": s.metrics.trust_policy_allow,
         "trust_policy_block": s.metrics.trust_policy_block,
+        "verification_spiral": verification_spiral,
         "treasury_data_status": "unavailable",
         "treasury_balance_stx": Value::Null,
         "treasury_balance_btc": Value::Null,
@@ -311,6 +318,12 @@ pub async fn get_mempool_telemetry(
 pub async fn get_prometheus_metrics(State(state): State<AppState>) -> Response<String> {
     let mut body = {
         let s = state.shared.read().expect("lock poisoned");
+        let verification_spiral =
+            conxian_engine::VerificationSpiral::observe(conxian_engine::VerificationCounters {
+                arrivals: s.metrics.verification_requests,
+                completed: s.metrics.verification_success,
+                failed: s.metrics.verification_failure,
+            });
         format!(
             "# HELP conxian_requests_total Total API requests processed.\n\
          # TYPE conxian_requests_total counter\n\
@@ -327,6 +340,9 @@ pub async fn get_prometheus_metrics(State(state): State<AppState>) -> Response<S
          # HELP conxian_verification_failure_total Failed attestation verifications.\n\
          # TYPE conxian_verification_failure_total counter\n\
          conxian_verification_failure_total {verify_fail}\n\
+         # HELP conxian_verification_in_flight Admitted verification requests that have not resolved.\n\
+         # TYPE conxian_verification_in_flight gauge\n\
+         conxian_verification_in_flight {verify_in_flight}\n\
          # HELP conxian_trust_policy_allow_total Settlements allowed by trust policy.\n\
          # TYPE conxian_trust_policy_allow_total counter\n\
          conxian_trust_policy_allow_total {trust_allow}\n\
@@ -344,6 +360,7 @@ pub async fn get_prometheus_metrics(State(state): State<AppState>) -> Response<S
             verify = s.metrics.verification_requests,
             verify_ok = s.metrics.verification_success,
             verify_fail = s.metrics.verification_failure,
+            verify_in_flight = verification_spiral.residual,
             trust_allow = s.metrics.trust_policy_allow,
             trust_block = s.metrics.trust_policy_block,
             btc_height = s.bitcoin.height,
@@ -1254,17 +1271,45 @@ pub async fn exchange_identity(
     }
 }
 
+/// Count a request as admitted. Pair every call with `record_verification_outcome`
+/// on the same path, or the conservation residual grows forever.
+fn record_verification_admission(state: &AppState) {
+    state
+        .shared
+        .write()
+        .expect("lock poisoned")
+        .metrics
+        .verification_requests += 1;
+}
+
+fn record_verification_outcome(state: &AppState, verified: bool) {
+    let mut shared = state.shared.write().expect("lock poisoned");
+    if verified {
+        shared.metrics.verification_success += 1;
+    } else {
+        shared.metrics.verification_failure += 1;
+    }
+}
+
 pub async fn verify_attestation(
     State(state): State<AppState>,
     Json(payload): Json<AttestationRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    // Types the gateway refuses before verification are not admissions: counting
+    // them would leave work that can never resolve.
     let result = match &payload {
-        AttestationRequest::Ecdsa(a) => state
-            .compliance
-            .verify_settlement_trigger_attestation(&payload, &a.payload),
-        AttestationRequest::Zkml(p) => state
-            .compliance
-            .verify_settlement_trigger_attestation(&payload, &p.receipt_hash),
+        AttestationRequest::Ecdsa(a) => {
+            record_verification_admission(&state);
+            state
+                .compliance
+                .verify_settlement_trigger_attestation(&payload, &a.payload)
+        }
+        AttestationRequest::Zkml(p) => {
+            record_verification_admission(&state);
+            state
+                .compliance
+                .verify_settlement_trigger_attestation(&payload, &p.receipt_hash)
+        }
         AttestationRequest::BitVm(_b) => {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -1286,11 +1331,17 @@ pub async fn verify_attestation(
     };
 
     match result {
-        Ok(_) => Ok(Json(json!({ "status": "verified" }))),
-        Err(e) => Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
-        )),
+        Ok(_) => {
+            record_verification_outcome(&state, true);
+            Ok(Json(json!({ "status": "verified" })))
+        }
+        Err(e) => {
+            record_verification_outcome(&state, false);
+            Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": <conxian_core::ConxianError as ToString>::to_string(&e) })),
+            ))
+        }
     }
 }
 

@@ -11,6 +11,7 @@ pub mod rgb_adapter;
 mod shutdown;
 pub mod stacks;
 pub mod treasury;
+pub mod verification_spiral;
 
 pub use billing::{
     compute_mrr, format_usd, BillingPeriod, GatewayDeployment, LineItem, MrrReport, UsageMetrics,
@@ -42,3 +43,6 @@ pub use persistence::{
 pub use rgb_adapter::GatewayRgbAdapter;
 pub use stacks::{SimulatedStacksRpc, StacksListener, StacksRpc, StacksRpcClient};
 pub use treasury::TreasuryMonitor;
+pub use verification_spiral::{
+    SpiralEquilibrium, VerificationCounters, VerificationSpiral, VERIFICATION_SPIRAL_SCHEMA_VERSION,
+};
