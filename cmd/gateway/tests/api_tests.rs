@@ -20,8 +20,7 @@ use conxian_core::{
 use conxian_engine::PapssAdapter;
 use conxian_engine::{
     BitcoinCoreShadowObservation, BitcoinCoreShadowObserver, CoreBestBlockStats,
-    CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, DeploymentObservation,
-    DeploymentObservationStatus, DeploymentSourceScope, FeeEstimateAvailability,
+    CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, FeeEstimateAvailability,
     FeeEstimateObservation, FeeRateUnit, ObservationAvailability, ObservationErrorCategory,
     ShadowObserverFailure, SourceObservation,
 };
