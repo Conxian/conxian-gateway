@@ -701,10 +701,6 @@ pub fn configure_routes(
         ))
         // Standards-based, unauthenticated API discovery (Gateway #711).
         .route("/openapi.json", get(crate::discovery::get_openapi))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            latency_tracker,
-        ))
         .route("/metrics", get(handlers::get_prometheus_metrics))
         .nest(
             "/api/v1",
@@ -722,6 +718,13 @@ pub fn configure_routes(
                 .merge(payment_routes),
         )
         .nest("/admin/v1", admin_routes)
+        // Must stay after every route and nest: `Router::layer` only wraps
+        // routes registered before the call, so an earlier position silently
+        // excluded the whole `/api/v1` and `/admin/v1` surface from counting.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            latency_tracker,
+        ))
         .with_state(state.clone())
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024)) // 10MB global body limit
 }
