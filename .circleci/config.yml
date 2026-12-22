@@ -24,7 +24,6 @@ jobs:
   js-tests:
     docker:
       - image: cimg/node:26.13.1
-    parallelism: 2
     resource_class: medium
     steps:
       - checkout
@@ -32,13 +31,12 @@ jobs:
           name: install
           command: sudo npm install -g pnpm@12.21.0 && pnpm install --frozen-lockfile --ignore-scripts
       - run:
-          name: install the Smarter Testing CLI
+          name: client-sdk tests (results to the Tests tab)
           command: |
-            curl -fLSs https://circle.ci/cli | sudo bash
-            circleci extension install testsuite
-      - run:
-          name: client-sdk tests (split by timing across nodes)
-          command: circleci testsuite run "js"
+            mkdir -p test-results
+            pnpm exec vitest run packages examples --reporter=junit --outputFile=test-results/vitest.xml --bail 0
+      - store_test_results:
+          path: test-results
 workflows:
   ci:
     jobs: [test, js-tests]
