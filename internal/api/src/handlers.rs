@@ -578,7 +578,7 @@ pub async fn settle_job_card(
         &raw_payload_hash,
     )?;
 
-    record_settlement(&state, &proposal).await;
+    record_settlement(&state, &proposal).await?;
     let _ = state.compliance.commit_settlement(&proposal.envelope);
 
     Ok(Json(json!({
@@ -676,7 +676,7 @@ pub async fn ingress_iso20022(
                 "Successfully ingested ISO 20022 settlement: {}",
                 proposal.envelope.payload.transaction_id
             );
-            record_settlement(&state, &proposal).await;
+            record_settlement(&state, &proposal).await?;
             let _ = state.compliance.commit_settlement(&proposal.envelope);
             Ok(Json(proposal))
         }
@@ -864,7 +864,7 @@ pub async fn ingress_papss(
                 "Successfully ingested PAPSS settlement: {}",
                 proposal.envelope.payload.transaction_id
             );
-            record_settlement(&state, &proposal).await;
+            record_settlement(&state, &proposal).await?;
             let _ = state.compliance.commit_settlement(&proposal.envelope);
             Ok(Json(proposal))
         }
@@ -924,7 +924,7 @@ pub async fn ingress_brics(
                 "Successfully ingested BRICS settlement: {}",
                 proposal.envelope.payload.transaction_id
             );
-            record_settlement(&state, &proposal).await;
+            record_settlement(&state, &proposal).await?;
             let _ = state.compliance.commit_settlement(&proposal.envelope);
             Ok(Json(proposal))
         }
@@ -984,7 +984,7 @@ pub async fn ingress_cips(
                 "Successfully ingested CIPS settlement: {}",
                 proposal.envelope.payload.transaction_id
             );
-            record_settlement(&state, &proposal).await;
+            record_settlement(&state, &proposal).await?;
             let _ = state.compliance.commit_settlement(&proposal.envelope);
             Ok(Json(proposal))
         }
@@ -1623,12 +1623,33 @@ fn build_settlement_proposal(
     })
 }
 
-async fn record_settlement(state: &AppState, proposal: &SettlementProposal) {
+async fn record_settlement(
+    state: &AppState,
+    proposal: &SettlementProposal,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let path = crate::settlement_log_path();
+    crate::append_settlement(&path, proposal).map_err(|error| {
+        tracing::error!(
+            %error,
+            proposal_id = %proposal.proposal_id,
+            path = %path.display(),
+            "settlement log append failed; refusing to acknowledge the proposal"
+        );
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({
+                "error": "settlement_log_unavailable",
+                "code": "C3",
+                "detail": "the proposal was not persisted, so it is not accepted"
+            })),
+        )
+    })?;
     let mut log = state.settlement_log.write().await;
     log.push_back(proposal.clone());
     if log.len() > SETTLEMENT_LOG_MAX_ENTRIES {
         log.pop_front();
     }
+    Ok(())
 }
 
 fn enforce_ingress_trust_policy(
@@ -2039,7 +2060,7 @@ pub async fn ingress_spfs(
             }
             let proposal =
                 build_settlement_proposal(&state, envelope, tee_attestation, &raw_payload_hash)?;
-            record_settlement(&state, &proposal).await;
+            record_settlement(&state, &proposal).await?;
             let _ = state.compliance.commit_settlement(&proposal.envelope);
             Ok(Json(proposal))
         }
@@ -2109,7 +2130,7 @@ pub async fn ingress_mbridge(
             }
             let proposal =
                 build_settlement_proposal(&state, envelope, tee_attestation, &raw_payload_hash)?;
-            record_settlement(&state, &proposal).await;
+            record_settlement(&state, &proposal).await?;
             let _ = state.compliance.commit_settlement(&proposal.envelope);
             Ok(Json(proposal))
         }

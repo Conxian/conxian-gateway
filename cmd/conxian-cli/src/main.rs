@@ -142,7 +142,13 @@ pub fn generate_env_file(config: &InstallerConfig, output_path: &Path) -> Result
          PAPSS_MODE='disabled'\n\
          ALCHEMY_PAY_MODE='disabled'\n\
          BANXA_MODE='disabled'\n\
-         INFOBIP_MODE='disabled'\n",
+         INFOBIP_MODE='disabled'\n\
+         # M2M service JWTs. `legacy` accepts the static API_TOKEN only. `dual`\n\
+         # also accepts service JWTs and fails closed until GATEWAY_JWT_SECRET is\n\
+         # set. Do not switch before the activation gate in docs/M2M_AUTHENTICATION.md.\n\
+         M2M_GATEWAY_AUTH_MODE='legacy'\n\
+         # Durable store for managed keys, metered billing and the audit sink:\n\
+         # set MOR_WEBHOOK_DATABASE_URL to a postgres:// connection string.\n",
         dotenv_literal(&config.auth_token)?,
         dotenv_literal(&config.bitcoin_rpc_url)?,
         dotenv_literal(&config.stacks_rpc_url)?,
@@ -567,6 +573,158 @@ pub async fn probe_rpc_reachable(url: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// TCP reachability probe for a URL's host and port. A Postgres or RPC URL is
+/// parsed by `url`; the scheme default port is used when none is given. This
+/// proves only that a socket accepts a connection: it does not authenticate,
+/// run a query, or establish persistence or deployment readiness.
+pub async fn probe_tcp_reachable(url: &str, default_port: u16) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    if !matches!(
+        parsed.scheme(),
+        "http" | "https" | "postgres" | "postgresql"
+    ) {
+        return false;
+    }
+    let Some(host) = parsed.host_str().map(str::to_string) else {
+        return false;
+    };
+    let port = parsed.port().unwrap_or(default_port);
+    tokio::task::spawn_blocking(move || {
+        use std::net::{TcpStream, ToSocketAddrs};
+        let Ok(addrs) = (host.as_str(), port).to_socket_addrs() else {
+            return false;
+        };
+        addrs.take(4).any(|addr| {
+            TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3)).is_ok()
+        })
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Prometheus metrics probe. The root `/metrics` route is unauthenticated; a
+/// 200 proves the process is serving the observability surface. The body is
+/// never downloaded or echoed.
+pub async fn probe_gateway_metrics(gateway_url: &str) -> Result<u16> {
+    let mut metrics_url = normalize_api_base(gateway_url)?;
+    metrics_url.set_path("/metrics");
+    tokio::task::spawn_blocking(move || {
+        let resp = minreq::get(metrics_url.as_str())
+            .with_timeout(3)
+            .with_follow_redirects(false)
+            .with_max_headers_size(8192)
+            .with_max_status_line_length(1024)
+            .send_lazy()
+            .map_err(|_| anyhow::anyhow!("Gateway metrics probe failed"))?;
+        Ok(resp.status_code)
+    })
+    .await
+    .context("Task join error during gateway metrics probe")?
+}
+
+/// A secret's estimated strength. The estimate is `length * log2(pool)` where
+/// the pool is the character classes actually used. It is a floor, not a
+/// proof: a long passphrase of dictionary words scores high here and is still
+/// weak if it is guessable. Values are never returned or logged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecretStrength {
+    pub length: usize,
+    pub estimated_bits: u32,
+    pub strong: bool,
+}
+
+pub fn evaluate_secret_strength(value: &str) -> SecretStrength {
+    let trimmed = value.trim();
+    let length = trimmed.chars().count();
+    let mut pool = 0u32;
+    if trimmed.chars().any(|c| c.is_ascii_lowercase()) {
+        pool += 26;
+    }
+    if trimmed.chars().any(|c| c.is_ascii_uppercase()) {
+        pool += 26;
+    }
+    if trimmed.chars().any(|c| c.is_ascii_digit()) {
+        pool += 10;
+    }
+    if trimmed.chars().any(|c| !c.is_ascii_alphanumeric()) {
+        pool += 33;
+    }
+    let unique = {
+        let mut chars: Vec<char> = trimmed.chars().collect();
+        chars.sort_unstable();
+        chars.dedup();
+        chars.len()
+    };
+    let estimated_bits = if pool > 1 && unique > 2 {
+        (length as f64 * (pool as f64).log2()).floor() as u32
+    } else {
+        0
+    };
+    SecretStrength {
+        length,
+        estimated_bits,
+        strong: length >= 32 && estimated_bits >= 128,
+    }
+}
+
+/// Names (never values) of required secrets whose estimated strength is below
+/// 128 bits or 32 characters. Template sentinels are already reported as
+/// missing, so they are skipped here to keep the two lists distinct.
+pub fn weak_secret_names(env: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    let mut weak = Vec::new();
+    for key in [
+        "API_TOKEN",
+        "SETTLEMENT_INGRESS_SECRET",
+        "OFFLINE_QUEUE_SECRET",
+        "FIAT_WEBHOOK_SECRET",
+        "HMAC_SECRET",
+        "GATEWAY_JWT_SECRET",
+    ] {
+        let Some(value) = env.get(key) else { continue };
+        let value = value.trim();
+        if value.is_empty() || value.starts_with("sentinel_") {
+            continue;
+        }
+        if !evaluate_secret_strength(value).strong {
+            weak.push(key.to_string());
+        }
+    }
+    weak
+}
+
+/// Fail-closed M2M preflight. `dual`/`jwt` require a usable HS256 secret at
+/// boot; `legacy` is accepted unless the operator asked to require M2M.
+pub fn m2m_preflight_problem(
+    env: &std::collections::BTreeMap<String, String>,
+    require_m2m: bool,
+) -> Option<String> {
+    let mode = env
+        .get("M2M_GATEWAY_AUTH_MODE")
+        .map(|value| value.trim().to_ascii_lowercase())
+        .unwrap_or_else(|| "legacy".to_string());
+    if !matches!(mode.as_str(), "legacy" | "dual" | "jwt") {
+        return Some("M2M_GATEWAY_AUTH_MODE is not one of legacy|dual|jwt".to_string());
+    }
+    if require_m2m && mode == "legacy" {
+        return Some("M2M_GATEWAY_AUTH_MODE is legacy but --require-m2m was requested".to_string());
+    }
+    if matches!(mode.as_str(), "dual" | "jwt") {
+        let secret = env
+            .get("GATEWAY_JWT_SECRET")
+            .map(|value| value.trim())
+            .unwrap_or("");
+        if !evaluate_secret_strength(secret).strong {
+            return Some(
+                "M2M_GATEWAY_AUTH_MODE requires a strong GATEWAY_JWT_SECRET (>=32 chars, >=128 bits)"
+                    .to_string(),
+            );
+        }
+    }
+    None
+}
+
 /// Validates a Gateway base URL and normalizes it to the `/api/v1` API base.
 ///
 /// Accepts an HTTP(S) origin or an explicit `/api/v1` base, and rejects
@@ -848,9 +1006,9 @@ fn print_command_help(topic: &str) {
     let text = match topic {
         "init" => "conxian-cli init\n\n  Write hardened .env.production + docker-compose.yml templates.\n  Refuses to overwrite an existing file. No credentials or readiness are\n  established; complete the secret and persistence contract before use.",
         "uninstall" => "conxian-cli uninstall [--force]\n\n  Remove the templates generated by `init`. Removes a file only if it matches\n  the generated template; a user-authored file is left in place. `--force`\n  skips the interactive prompt (required when stdin is not a terminal).\n  The gateway data volume and any database are NOT removed.",
-        "doctor" => "conxian-cli doctor [--probe] [--env-file <path>] [--json]\n\n  Preflight checks against .env.production (or --env-file): required secret keys\n  and template-default detection, RPC URL syntax. --probe adds a real reachability\n  check for the Bitcoin and Stacks RPC endpoints (a short TCP+HTTP probe; never\n  reads the response body). Secret values are never printed.",
+        "doctor" => "conxian-cli doctor [--probe] [--strength] [--require-m2m] [--probe-db] [--env-file <path>] [--json]\n\n  Preflight checks against .env.production (or --env-file): required secret keys\n  and template-default detection, RPC URL syntax. --probe adds a real reachability\n  check for the Bitcoin and Stacks RPC endpoints (a short TCP+HTTP probe; never\n  reads the response body). --strength reports weak required secrets by key name.\n  --require-m2m fails while M2M_GATEWAY_AUTH_MODE is legacy. --probe-db tests TCP\n  reachability of MOR_WEBHOOK_DATABASE_URL. Secret values are never printed.",
         "start" => "conxian-cli start [--dry-run] [--foreground] [--env-file <path>] [--file <compose>]\n\n  Launch the deployment stack with `docker compose up` from the generated files.\n  Fails closed (naming missing keys, never their values) if the install is not\n  ready or Docker is unavailable. --dry-run prints the exact command only.",
-        "status" => "conxian-cli status [--gateway <url>] [--json]\n\n  Probe the gateway liveness endpoint (or the site's multi-service /api/status).\n  --json emits one machine-readable object instead of a prose line.",
+        "status" => "conxian-cli status [--gateway <url>] [--full] [--env-file <path>] [--json]\n\n  Probe the gateway liveness endpoint (or the site's multi-service /api/status).\n  --full also probes /metrics and the configured Bitcoin and Stacks RPC sockets.\n  --json emits one machine-readable object instead of a prose line.",
         "logs" => "conxian-cli logs [--follow] [-n <lines>] [--env-file <path>] [--file <compose>]\n\n  Stream the stack's container logs via `docker compose logs`. --follow tails.",
         "completion" => "conxian-cli completion <bash|zsh|fish>\n\n  Print a shell completion script for the subcommands.",
         "onboard" => "conxian-cli onboard [--tier <tier>] [--write-env <path>]\n\n  Provision a tenant (POST /onboard) and verify the minted key. The onboarding\n  token is read from $ONBOARDING_TOKEN only (never a flag).",
@@ -878,7 +1036,7 @@ fn print_usage() {
     println!("Global flags: --json (machine-readable output), --help, --version\n");
     println!("Deployment:");
     println!("  init      Write .env.production + docker-compose.yml templates");
-    println!("  doctor    Preflight checks against the install (--probe adds RPC reachability)");
+    println!("  doctor    Preflight checks against the install (--probe, --strength, --require-m2m, --probe-db)");
     println!("  start     Launch the stack with docker compose (--dry-run prints the command)");
     println!("  uninstall Remove the generated templates (--force skips the prompt)\n");
     println!("Diagnostics:");
@@ -1141,17 +1299,18 @@ async fn main() -> Result<()> {
                 .get("env-file")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(".env.production"));
-            let (config, install_problems, checked_install) = if env_path.exists() {
-                let env = InstallerEnv::from_map(&load_dotenv(&env_path)?);
+            let (config, install_problems, checked_install, env_map) = if env_path.exists() {
+                let map = load_dotenv(&env_path)?;
+                let env = InstallerEnv::from_map(&map);
                 let config = InstallerConfig {
                     auth_token: env.api_token.clone(),
                     bitcoin_rpc_url: env.bitcoin_rpc_url.clone(),
                     stacks_rpc_url: env.stacks_rpc_url.clone(),
                     ..InstallerConfig::default()
                 };
-                (config, env.problems(false), true)
+                (config, env.problems(false), true, Some(map))
             } else {
-                (InstallerConfig::default(), Vec::new(), false)
+                (InstallerConfig::default(), Vec::new(), false, None)
             };
             let report = run_doctor_checks(&config);
 
@@ -1166,9 +1325,43 @@ async fn main() -> Result<()> {
                 (None, None)
             };
 
+            let weak = if flags.contains_key("strength") {
+                env_map.as_ref().map(weak_secret_names).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let m2m_problem = if flags.contains_key("require-m2m") {
+                env_map
+                    .as_ref()
+                    .and_then(|map| m2m_preflight_problem(map, true))
+            } else {
+                env_map
+                    .as_ref()
+                    .and_then(|map| m2m_preflight_problem(map, false))
+            };
+            let db_probe = if flags.contains_key("probe-db") {
+                env_map
+                    .as_ref()
+                    .and_then(|map| {
+                        map.get("MOR_WEBHOOK_DATABASE_URL")
+                            .or_else(|| map.get("DATABASE_URL"))
+                    })
+                    .filter(|url| !url.trim().is_empty())
+                    .cloned()
+            } else {
+                None
+            };
+            let db_reachable = match &db_probe {
+                Some(url) => Some(probe_tcp_reachable(url, 5432).await),
+                None => None,
+            };
+
             let all_ok = report.secret_valid
                 && doctor_configuration_ok(&report, btc_probe, stacks_probe)
-                && install_problems.is_empty();
+                && install_problems.is_empty()
+                && weak.is_empty()
+                && m2m_problem.is_none()
+                && db_reachable != Some(false);
 
             if mode == OutputMode::Json {
                 let value = serde_json::json!({
@@ -1182,6 +1375,10 @@ async fn main() -> Result<()> {
                     "bitcoin_rpc_reachable": btc_probe,
                     "stacks_rpc_syntax_ok": report.stacks_rpc_reachable,
                     "stacks_rpc_reachable": stacks_probe,
+                    "weak_secrets": weak,
+                    "m2m_problem": m2m_problem,
+                    "database_probed": db_probe.is_some(),
+                    "database_tcp_reachable": db_reachable,
                     "ok": all_ok,
                     "note": "secret values and validity are not displayed; deployment readiness is not established",
                 });
@@ -1222,6 +1419,31 @@ async fn main() -> Result<()> {
                 for problem in &install_problems {
                     println!("  - INSTALL: {problem}");
                 }
+                if flags.contains_key("strength") {
+                    println!(
+                        "  - Secret strength: {}",
+                        if weak.is_empty() {
+                            "PASS (>=32 chars and >=128 estimated bits)".to_string()
+                        } else {
+                            format!("FAIL (weak: {})", weak.join(", "))
+                        }
+                    );
+                }
+                if let Some(problem) = &m2m_problem {
+                    println!("  - M2M auth: FAIL ({problem})");
+                } else if env_map.is_some() {
+                    println!("  - M2M auth: PASS (mode and JWT configuration consistent)");
+                }
+                if let Some(reachable) = db_reachable {
+                    println!(
+                        "  - Database TCP reachability: {}",
+                        if reachable {
+                            "PASS (socket accepted; credentials and schema not tested)"
+                        } else {
+                            "FAIL (unreachable)"
+                        }
+                    );
+                }
                 if all_ok {
                     println!(
                         "\nConfiguration checks passed; deployment readiness is not established."
@@ -1245,6 +1467,29 @@ async fn main() -> Result<()> {
                 println!("Probing Conxian Gateway Health...");
             }
             let message = probe_gateway_status(&gateway_url).await?;
+            let full = flags.contains_key("full");
+            let metrics = if full {
+                Some(probe_gateway_metrics(&gateway_url).await.ok())
+            } else {
+                None
+            };
+            let (btc_probe, stacks_probe) = if full {
+                let env_path = flags
+                    .get("env-file")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(".env.production"));
+                if env_path.exists() {
+                    let env = InstallerEnv::from_map(&load_dotenv(&env_path)?);
+                    (
+                        Some(probe_rpc_reachable(&env.bitcoin_rpc_url).await),
+                        Some(probe_rpc_reachable(&env.stacks_rpc_url).await),
+                    )
+                } else {
+                    (None, None)
+                }
+            } else {
+                (None, None)
+            };
             if mode == OutputMode::Json {
                 emit_data(
                     mode,
@@ -1253,10 +1498,44 @@ async fn main() -> Result<()> {
                         "ok": true,
                         "gateway": gateway_url,
                         "detail": message,
+                        "metrics_http_status": metrics,
+                        "bitcoin_rpc_reachable": btc_probe,
+                        "stacks_rpc_reachable": stacks_probe,
+                        "note": "liveness, metrics and socket reachability are not deployment readiness or provider connectivity",
                     }),
                 );
             } else {
                 println!("  [STATUS] {}", message);
+                if let Some(status) = metrics {
+                    println!(
+                        "  [METRICS] {}",
+                        match status {
+                            Some(200) => "PASS (HTTP 200)".to_string(),
+                            Some(other) => format!("FAIL (HTTP {other})"),
+                            None => "FAIL (unreachable)".to_string(),
+                        }
+                    );
+                }
+                if let Some(reachable) = btc_probe {
+                    println!(
+                        "  [BITCOIN RPC] {}",
+                        if reachable {
+                            "PASS (reachable)"
+                        } else {
+                            "FAIL (unreachable)"
+                        }
+                    );
+                }
+                if let Some(reachable) = stacks_probe {
+                    println!(
+                        "  [STACKS RPC] {}",
+                        if reachable {
+                            "PASS (reachable)"
+                        } else {
+                            "FAIL (unreachable)"
+                        }
+                    );
+                }
             }
         }
         "completion" => {
@@ -1751,6 +2030,67 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status, api_base_status);
+    }
+
+    #[test]
+    fn secret_strength_flags_short_low_variety_and_template_values() {
+        assert!(!evaluate_secret_strength("short").strong);
+        assert!(!evaluate_secret_strength(&"a".repeat(64)).strong);
+        assert!(evaluate_secret_strength("Abcdefghijklmnopqrstuvwxyz012345!@#$").strong);
+        assert_eq!(evaluate_secret_strength("").estimated_bits, 0);
+    }
+
+    #[test]
+    fn weak_secret_names_skips_absent_and_sentinel_values() {
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("API_TOKEN".to_string(), "short".to_string());
+        env.insert(
+            "SETTLEMENT_INGRESS_SECRET".to_string(),
+            "sentinel_x".to_string(),
+        );
+        env.insert(
+            "OFFLINE_QUEUE_SECRET".to_string(),
+            "Abcdefghijklmnopqrstuvwxyz012345!@#$".to_string(),
+        );
+        let weak = weak_secret_names(&env);
+        assert_eq!(weak, vec!["API_TOKEN".to_string()]);
+    }
+
+    #[test]
+    fn m2m_preflight_is_fail_closed() {
+        let mut env = std::collections::BTreeMap::new();
+        assert!(m2m_preflight_problem(&env, false).is_none());
+        assert!(m2m_preflight_problem(&env, true).is_some());
+        env.insert("M2M_GATEWAY_AUTH_MODE".to_string(), "dual".to_string());
+        assert!(m2m_preflight_problem(&env, false).is_some());
+        env.insert(
+            "GATEWAY_JWT_SECRET".to_string(),
+            "Abcdefghijklmnopqrstuvwxyz012345!@#$".to_string(),
+        );
+        assert!(m2m_preflight_problem(&env, true).is_none());
+        env.insert("M2M_GATEWAY_AUTH_MODE".to_string(), "bogus".to_string());
+        assert!(m2m_preflight_problem(&env, false).is_some());
+    }
+
+    #[tokio::test]
+    async fn probe_tcp_reachable_detects_a_listening_socket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(probe_tcp_reachable(&format!("http://127.0.0.1:{port}"), 80).await);
+        assert!(!probe_tcp_reachable("file:///tmp/private", 80).await);
+    }
+
+    #[tokio::test]
+    async fn probe_gateway_metrics_reports_the_root_metrics_status() {
+        let app = Router::new().route("/metrics", get(|| async { "private-metrics-body" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let status = probe_gateway_metrics(&format!("http://{addr}"))
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        server.abort();
     }
 
     #[tokio::test]
