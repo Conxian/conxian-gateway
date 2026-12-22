@@ -16,9 +16,11 @@ pub mod camt;
 pub mod capabilities;
 pub mod contribution_ledger;
 pub mod contribution_store;
+pub mod counters;
 pub mod credit_ledger;
 pub mod device;
 pub mod discovery;
+pub mod facilitator;
 pub mod fiat;
 pub mod handlers;
 pub mod l402;
@@ -56,6 +58,7 @@ pub mod tenant_customer_store;
 pub mod usage_meter;
 pub mod world_id;
 
+pub use counters::RequestCounters;
 pub use routes::{configure_routes, init_managed_store};
 
 use crate::a2p::A2pRouter;
@@ -75,6 +78,9 @@ use tokio::sync::RwLock;
 #[derive(Clone)]
 pub struct AppState {
     pub shared: SharedState,
+    /// Lock-free request and verification counters. Kept out of `shared` so the
+    /// request middleware never contends for the state write lock.
+    pub counters: Arc<RequestCounters>,
     /// Persistence backend containing the Gateway-owned tracked mempool state.
     /// This is optional for lightweight API test harnesses; production wiring
     /// supplies the same backend used by the listeners and orchestrator.

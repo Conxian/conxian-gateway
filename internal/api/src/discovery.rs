@@ -199,11 +199,17 @@ fn openapi_document() -> Value {
 pub async fn get_x402_discovery() -> Json<Value> {
     Json(json!({
         "x402Version": 2,
-        "implemented": false,
-        "deprecated": true,
+        "implemented": true,
+        "implemented_schemes": ["l402"],
+        "implemented_networks": ["lightning"],
+        "facilitator": {
+            "supported": "/api/v1/facilitator/supported",
+            "verify": "/api/v1/facilitator/verify",
+            "settle": "/api/v1/facilitator/settle",
+            "custodial": false
+        },
         "canonical_rail": "l402",
-        "superseded_by": "/.well-known/l402",
-        "notice": "No x402 (stablecoin) rail is implemented in this gateway. Lightning per-call payment is L402; see /.well-known/l402."
+        "notice": "The facilitator implements x402 over the l402 scheme on lightning: verify and settle are non-custodial and replay-guarded. No stablecoin (exact) rail is implemented; Lightning per-call payment remains L402. See /.well-known/l402."
     }))
 }
 
@@ -484,13 +490,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn legacy_x402_document_is_a_pointer_and_claims_no_rail() {
+    async fn x402_document_advertises_only_what_is_implemented() {
         let doc = get_x402_discovery().await.0;
-        assert_eq!(doc["deprecated"], true);
-        assert_eq!(doc["superseded_by"], "/.well-known/l402");
         assert_eq!(doc["canonical_rail"], "l402");
-        // No stablecoin rail exists, so the document must not advertise one.
-        assert_eq!(doc["implemented"], false);
+        // The facilitator implements l402/lightning and nothing else, so the
+        // document must not advertise a stablecoin rail.
+        assert_eq!(doc["implemented"], true);
+        assert_eq!(doc["implemented_schemes"], json!(["l402"]));
+        assert_eq!(doc["implemented_networks"], json!(["lightning"]));
+        assert_eq!(doc["facilitator"]["custodial"], false);
         assert!(doc.get("payable_resources").is_none());
         assert!(doc.get("asset").is_none());
     }
