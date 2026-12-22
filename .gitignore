@@ -46,3 +46,8 @@ htmlcov/
 
 # Lean build artifacts (verification/lean)
 verification/lean/.lake/
+
+# chunk runtime state (config.json is tracked)
+.chunk/*-pool.json
+.chunk/cache/
+.agent_tmp/
