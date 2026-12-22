@@ -129,27 +129,65 @@ pub enum PricingMode {
 }
 
 impl PricingMode {
-    /// Read `BILLING_BTC_USD_REFERENCE` (USD per BTC, decimals allowed) and
-    /// `BILLING_PRICE_BUFFER_BPS` (default 300). A missing or invalid reference
-    /// yields `Unavailable`, never a guessed rate.
+    /// Read `BILLING_PRICING_MODE`, `BILLING_BTC_USD_REFERENCE` (USD per BTC,
+    /// decimals allowed) and `BILLING_PRICE_BUFFER_BPS` (default 300).
+    ///
+    /// `BILLING_PRICING_MODE=sats` prices every plan at its own `amount_sats` and
+    /// never consults a BTC/USD rate. That is the correct mode for a
+    /// sats-denominated deployment, where the plan's sats amount *is* the price
+    /// and anchoring it to fiat would reintroduce the dependency the mode exists
+    /// to avoid. Otherwise a missing or invalid reference yields `Unavailable`,
+    /// never a guessed rate.
     pub fn from_env() -> Self {
         let buffer_bps = std::env::var("BILLING_PRICE_BUFFER_BPS")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_PRICE_BUFFER_BPS);
-        let Some(reference_cents_per_btc) = std::env::var("BILLING_BTC_USD_REFERENCE")
-            .ok()
-            .as_deref()
-            .and_then(parse_usd_per_btc_cents)
-        else {
-            return Self::Unavailable;
-        };
-        resolve_pricing(
-            reference_cents_per_btc,
+        Self::resolve_at(
+            std::env::var("BILLING_PRICING_MODE").ok().as_deref(),
+            std::env::var("BILLING_BTC_USD_REFERENCE").ok().as_deref(),
             buffer_bps,
             reference_age_hours(),
             max_reference_age_hours(),
         )
+    }
+
+    /// Pure resolver behind [`Self::from_env`] for callers that do not track
+    /// reference age. `None` age is treated as undated-but-usable, matching
+    /// [`reference_age_hours`] returning `None` for an undated reference.
+    pub fn resolve(mode: Option<&str>, btc_usd_reference: Option<&str>, buffer_bps: u64) -> Self {
+        Self::resolve_at(
+            mode,
+            btc_usd_reference,
+            buffer_bps,
+            None,
+            DEFAULT_REFERENCE_MAX_AGE_HOURS,
+        )
+    }
+
+    /// Full precedence, so both rules stay testable without the environment:
+    /// an explicit `sats` mode wins and never consults a rate; a missing or
+    /// unparseable reference fails closed; a dated reference older than the
+    /// maximum age is `Stale` rather than silently mispricing.
+    pub fn resolve_at(
+        mode: Option<&str>,
+        btc_usd_reference: Option<&str>,
+        buffer_bps: u64,
+        age_hours: Option<u64>,
+        max_age_hours: u64,
+    ) -> Self {
+        if mode
+            .map(|m| m.trim().eq_ignore_ascii_case("sats"))
+            .unwrap_or(false)
+        {
+            return Self::Legacy;
+        }
+        match btc_usd_reference.and_then(parse_usd_per_btc_cents) {
+            Some(reference_cents_per_btc) => {
+                resolve_pricing(reference_cents_per_btc, buffer_bps, age_hours, max_age_hours)
+            }
+            None => Self::Unavailable,
+        }
     }
 }
 
@@ -1336,6 +1374,68 @@ pub(crate) async fn balance_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sats_mode_prices_from_the_plan_floor_and_ignores_fiat() {
+        assert_eq!(
+            PricingMode::resolve(Some("sats"), None, 300),
+            PricingMode::Legacy
+        );
+        assert_eq!(
+            PricingMode::resolve(Some(" SATS "), Some("45914.00"), 300),
+            PricingMode::Legacy,
+            "an explicit sats mode must not be overridden by a USD reference"
+        );
+    }
+
+    #[test]
+    fn without_sats_mode_a_missing_reference_still_fails_closed() {
+        assert_eq!(
+            PricingMode::resolve(None, None, 300),
+            PricingMode::Unavailable
+        );
+        assert_eq!(
+            PricingMode::resolve(Some("usd"), None, 300),
+            PricingMode::Unavailable
+        );
+        assert_eq!(
+            PricingMode::resolve(Some("usd"), Some("not-a-rate"), 300),
+            PricingMode::Unavailable
+        );
+    }
+
+    #[test]
+    fn usd_mode_derives_from_the_reference() {
+        assert_eq!(
+            PricingMode::resolve(None, Some("45914.00"), 300),
+            PricingMode::Usd {
+                reference_cents_per_btc: 4_591_400,
+                buffer_bps: 300,
+            }
+        );
+    }
+
+    #[test]
+    fn sats_mode_quotes_the_paid_plans_that_otherwise_503() {
+        // PLAN_INDIE and PLAN_BUSINESS are the only two plans carrying a USD
+        // target, and were therefore the two that returned 503 while no
+        // BILLING_BTC_USD_REFERENCE was configured. Under sats pricing they
+        // quote their own floor instead.
+        let s = svc(false, 0).with_pricing(PricingMode::Legacy);
+        for plan in [PLAN_INDIE, PLAN_BUSINESS] {
+            assert!(plan.usd_cents.is_some());
+            assert_eq!(s.monthly_sats(plan).unwrap(), plan.amount_sats);
+        }
+    }
+
+    #[test]
+    fn unavailable_pricing_still_rejects_the_paid_plans() {
+        let s = svc(false, 0).with_pricing(PricingMode::Unavailable);
+        assert_eq!(
+            s.monthly_sats(PLAN_INDIE),
+            Err(BillingError::PricingUnavailable)
+        );
+    }
 
     #[tokio::test]
     async fn managed_account_handler_is_scoped_to_the_authenticated_tenant() {
