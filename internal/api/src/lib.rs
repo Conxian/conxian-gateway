@@ -166,8 +166,100 @@ pub fn new_lightning_adapter_from_env() -> Arc<LightningAdapter> {
     new_lightning_adapter_for_nwc_uri(nwc_uri.as_deref())
 }
 
+/// How many proposals the in-memory window keeps, and how many are restored.
+pub const SETTLEMENT_LOG_MAX_ENTRIES: usize = 1000;
+
+/// Append-only settlement log. Set `SETTLEMENT_LOG_PATH` to a durable volume in
+/// production; the default is the working directory.
+pub fn settlement_log_path() -> std::path::PathBuf {
+    std::env::var("SETTLEMENT_LOG_PATH")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from("settlement_log.jsonl"))
+}
+
+/// Read the last `max_entries` values from a JSON-lines file. Unreadable lines
+/// are skipped with a warning rather than aborting the restore.
+pub fn load_json_lines<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+    max_entries: usize,
+) -> VecDeque<T> {
+    let mut items = VecDeque::new();
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return items;
+    };
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        match serde_json::from_str::<T>(line) {
+            Ok(value) => {
+                items.push_back(value);
+                if items.len() > max_entries {
+                    items.pop_front();
+                }
+            }
+            Err(error) => tracing::warn!(%error, "skipping unreadable settlement log line"),
+        }
+    }
+    items
+}
+
+/// Append one value as a JSON line and flush it to the platform.
+pub fn append_json_line<T: serde::Serialize>(
+    path: &std::path::Path,
+    value: &T,
+) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut line = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    line.push('\n');
+
+    // A power loss can leave a half-written final line. Start a new line before
+    // appending so the torn record does not swallow the next one.
+    let torn_tail = match std::fs::metadata(path) {
+        Ok(meta) if meta.len() > 0 => {
+            let mut existing = std::fs::File::open(path)?;
+            existing.seek(SeekFrom::End(-1))?;
+            let mut last = [0u8; 1];
+            existing.read_exact(&mut last)?;
+            last[0] != b'\n'
+        }
+        _ => false,
+    };
+
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    if torn_tail {
+        file.write_all(b"\n")?;
+    }
+    file.write_all(line.as_bytes())?;
+    file.sync_data()
+}
+
+/// A caller that cannot persist a proposal must not acknowledge it.
+pub fn append_settlement(
+    path: &std::path::Path,
+    proposal: &SettlementProposal,
+) -> std::io::Result<()> {
+    append_json_line(path, proposal)
+}
+
+pub fn load_settlement_log(
+    path: &std::path::Path,
+    max_entries: usize,
+) -> VecDeque<SettlementProposal> {
+    load_json_lines(path, max_entries)
+}
+
 pub fn new_settlement_log() -> Arc<RwLock<VecDeque<SettlementProposal>>> {
-    Arc::new(RwLock::new(VecDeque::new()))
+    let path = settlement_log_path();
+    let log = load_settlement_log(&path, SETTLEMENT_LOG_MAX_ENTRIES);
+    if !log.is_empty() {
+        tracing::info!(
+            path = %path.display(),
+            restored = log.len(),
+            "restored settlement log"
+        );
+    }
+    Arc::new(RwLock::new(log))
 }
 
 pub fn new_offline_queue(key: [u8; 32]) -> Arc<dyn conxian_core::OfflineQueue> {
@@ -221,5 +313,94 @@ mod l402_nwc_activation_tests {
         assert!(nwc_connection_from_uri(Some("nostr+walletconnect://configured")).is_none());
         assert!(nwc_connection_from_uri(Some("   ")).is_none());
         assert!(nwc_connection_from_uri(None).is_none());
+    }
+}
+
+#[cfg(test)]
+mod settlement_log_tests {
+    use super::*;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Row {
+        id: String,
+        amount: u64,
+    }
+
+    fn temp_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "conxian-settlement-log-{tag}-{}-{}.jsonl",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn appended_rows_are_restored_in_order() {
+        let path = temp_path("roundtrip");
+        for i in 0..3 {
+            append_json_line(
+                &path,
+                &Row {
+                    id: format!("prop-{i}"),
+                    amount: i,
+                },
+            )
+            .expect("append");
+        }
+        let rows: VecDeque<Row> = load_json_lines(&path, 100);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].id, "prop-0");
+        assert_eq!(rows[2].amount, 2);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn the_window_keeps_the_newest_entries() {
+        let path = temp_path("cap");
+        for i in 0..5 {
+            append_json_line(
+                &path,
+                &Row {
+                    id: format!("prop-{i}"),
+                    amount: i,
+                },
+            )
+            .expect("append");
+        }
+        let rows: VecDeque<Row> = load_json_lines(&path, 2);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, "prop-3");
+        assert_eq!(rows[1].id, "prop-4");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_truncated_line_does_not_lose_the_rest() {
+        let path = temp_path("torn");
+        append_json_line(&path, &Row { id: "ok-1".into(), amount: 1 }).expect("append");
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&path).expect("open");
+            f.write_all(b"{\"id\":\"torn\"").expect("torn write");
+        }
+        append_json_line(&path, &Row { id: "ok-2".into(), amount: 2 }).expect("append");
+        let rows: VecDeque<Row> = load_json_lines(&path, 100);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].id, "ok-2");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_missing_file_restores_empty_and_an_unwritable_path_errors() {
+        let missing = temp_path("missing");
+        let rows: VecDeque<Row> = load_json_lines(&missing, 10);
+        assert!(rows.is_empty());
+
+        let unwritable = std::path::PathBuf::from("/proc/definitely-not-writable/log.jsonl");
+        assert!(append_json_line(&unwritable, &Row { id: "x".into(), amount: 0 }).is_err());
     }
 }

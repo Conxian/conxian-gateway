@@ -51,3 +51,5 @@ verification/lean/.lake/
 .chunk/*-pool.json
 .chunk/cache/
 .agent_tmp/
+
+settlement_log.jsonl
