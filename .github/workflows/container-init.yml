@@ -24,7 +24,12 @@ jobs:
           python3 -m unittest discover -s tests -p test_verify_required_secrets.py
           python3 scripts/verify_required_secrets.py
       - name: Build locked release image
-        run: docker build --tag conxian-gateway:init .
+        run: |
+          docker build \
+            --build-arg CONXIAN_GIT_COMMIT="$(git rev-parse HEAD)" \
+            --build-arg CONXIAN_BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --build-arg CONXIAN_GIT_DIRTY=false \
+            --tag conxian-gateway:init .
       - name: Exercise initialization, authentication, state ownership and restart
         run: python3 scripts/container_init_smoke.py --image conxian-gateway:init
 
