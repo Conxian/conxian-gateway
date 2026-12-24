@@ -18,6 +18,7 @@ pub mod contribution_ledger;
 pub mod contribution_store;
 pub mod counters;
 pub mod credit_ledger;
+pub mod db_config;
 pub mod device;
 pub mod discovery;
 pub mod facilitator;

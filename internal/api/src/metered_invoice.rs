@@ -78,7 +78,7 @@ pub async fn get_metered_amount(
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(serde_json::json!({
                 "error": "metered_usage_disabled",
-                "detail": "a durable database (MOR_WEBHOOK_DATABASE_URL) is required to quote a metered amount",
+                "detail": "a durable database (DATABASE_URL) is required to quote a metered amount",
             })),
         ));
     };
