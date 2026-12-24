@@ -138,7 +138,7 @@ request (fail closed).
 | `MERCHANT_CHECKOUT_URL` | MoR checkout URL (credit-card path) |
 | `MOR_PROVIDER` | `paystack`, `paddle` or `lemonsqueezy`; enables the webhook route |
 | `MOR_WEBHOOK_SECRET` | MoR webhook signing secret (per destination) |
-| `MOR_WEBHOOK_DATABASE_URL` | Durable Neon/Postgres URL for the key store |
+| `DATABASE_URL` | Durable Neon/Postgres URL. The legacy name `MOR_WEBHOOK_DATABASE_URL` still works and logs a warning. |
 | `MANAGED_API_KEYS` | JSON map of live managed keys (from Neon) |
 | `FUSION_JWT_SECRET` | HS256 secret for short-lived Fusion tokens |
 | `PAYSTACK_CHECKOUT_ENABLED` | Opt-in card checkout (`1`/`true`/`yes`/`on`); default off until settlement is qualified |

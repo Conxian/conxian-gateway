@@ -78,7 +78,7 @@ terminated ─► deleted (record erased; terminal)
   Off unless truthy, so the public lane cannot be enabled by accident.
 - `SELF_SERVE_MAX_TENANTS` — global cap on tenants minted through the open lane
   (`0` = uncapped). Enforced before provisioning.
-- `MOR_WEBHOOK_DATABASE_URL` — the durable Neon/Postgres store. Required; without
+- `DATABASE_URL` — the durable Neon/Postgres store (legacy alias: `MOR_WEBHOOK_DATABASE_URL`). Required; without
   it the routes are not mounted, so an entitlement is never granted from volatile
   state.
 - `GATEWAY_PUBLIC_BASE_URL` — the public base the receipt derives the tenant

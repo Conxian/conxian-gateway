@@ -17,7 +17,7 @@ use std::time::Instant;
 /// Builds the MoR webhook state from the environment, or `None` when the
 /// provider or signing secret is unconfigured (the route is then not mounted).
 ///
-/// A configured `MOR_WEBHOOK_DATABASE_URL` selects the durable Neon/Postgres
+/// A configured `DATABASE_URL` selects the durable Neon/Postgres
 /// store; without it the webhook stays unconfigured rather than falling back to
 /// a non-durable store, so an entitlement is never granted from volatile state.
 fn mor_webhook_state_from_env(store: std::sync::Arc<dyn KeyStore>) -> Option<MorWebhookState> {
@@ -33,14 +33,11 @@ fn mor_webhook_state_from_env(store: std::sync::Arc<dyn KeyStore>) -> Option<Mor
     })
 }
 
-/// Builds the durable managed-key store from `MOR_WEBHOOK_DATABASE_URL`, if set.
+/// Builds the durable managed-key store from `DATABASE_URL`, if set.
 /// Used both by the MoR webhook receiver and the managed-auth path so a key
 /// minted by a webhook authenticates against the same store.
 pub(crate) fn mor_key_store_from_env() -> Option<std::sync::Arc<dyn KeyStore>> {
-    let database_url = std::env::var("MOR_WEBHOOK_DATABASE_URL")
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())?;
+    let database_url = crate::db_config::database_url()?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .connect_lazy(&database_url)
@@ -51,7 +48,7 @@ pub(crate) fn mor_key_store_from_env() -> Option<std::sync::Arc<dyn KeyStore>> {
 }
 
 /// Applies the idempotent managed-key/onboarding schema migrations when
-/// `MOR_WEBHOOK_DATABASE_URL` is configured.
+/// `DATABASE_URL` is configured.
 ///
 /// Called once at startup before serving so the durable stores have their
 /// tables. Returns `Ok(())` when the database is unconfigured (nothing to do),
@@ -59,15 +56,11 @@ pub(crate) fn mor_key_store_from_env() -> Option<std::sync::Arc<dyn KeyStore>> {
 /// serving webhook/onboarding traffic against missing tables.
 pub async fn init_managed_store() -> Result<(), String> {
     let audit_shared = crate::audit::shared_backend_requested();
-    let database_url = match std::env::var("MOR_WEBHOOK_DATABASE_URL")
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-    {
+    let database_url = match crate::db_config::database_url() {
         Some(url) => url,
         None if audit_shared => {
             return Err("AUDIT_BACKEND requests the shared Postgres audit sink but \
-                 MOR_WEBHOOK_DATABASE_URL is not configured"
+                 DATABASE_URL is not configured"
                 .into())
         }
         None => return Ok(()),
@@ -118,16 +111,13 @@ pub async fn init_managed_store() -> Result<(), String> {
 /// environment, or `None` when unconfigured.
 ///
 /// The lane requires `ONBOARDING_TOKEN` (the no-card evaluation credential) and
-/// a durable database (`MOR_WEBHOOK_DATABASE_URL`). Without a durable store the
+/// a durable database (`DATABASE_URL`). Without a durable store the
 /// routes are not mounted, so an entitlement is never granted from volatile
 /// state — mirroring the MoR webhook's fail-closed mounting.
 fn onboarding_api_from_env(
     key_store: Option<std::sync::Arc<dyn KeyStore>>,
 ) -> Option<crate::onboarding::OnboardingApi> {
-    let database_url = std::env::var("MOR_WEBHOOK_DATABASE_URL")
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())?;
+    let database_url = crate::db_config::database_url()?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .connect_lazy(&database_url)
@@ -141,16 +131,13 @@ fn onboarding_api_from_env(
 /// the operator token or a durable database is unconfigured.
 ///
 /// The lane requires `CONTRIBUTION_LEDGER_TOKEN` (the operator credential that
-/// authorises a verified-work award) and `MOR_WEBHOOK_DATABASE_URL` (the
+/// authorises a verified-work award) and `DATABASE_URL` (the
 /// durable ledger). Without a durable store the routes are not mounted, so a
 /// balance is never accrued from volatile state — mirroring the onboarding and
 /// MoR-webhook fail-closed mounting. Redemption credits land in the same
 /// metered credit store the billing lane draws from.
 fn contribution_api_from_env() -> Option<crate::contribution_ledger::ContributionApi> {
-    let database_url = std::env::var("MOR_WEBHOOK_DATABASE_URL")
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())?;
+    let database_url = crate::db_config::database_url()?;
     let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
         .connect_lazy(&database_url)

@@ -97,7 +97,7 @@ through the protected channel, never committed:
 |----------|-------|
 | `MOR_PROVIDER` | `paystack` (selected 2026-11-30), `paddle`, or `lemonsqueezy` (retired 2027-03-31) |
 | `MOR_WEBHOOK_SECRET` | the MoR webhook signing secret for this destination |
-| `MOR_WEBHOOK_DATABASE_URL` | Neon connection string for the key store (same database as step 1) |
+| `DATABASE_URL` | Neon connection string (legacy alias: `MOR_WEBHOOK_DATABASE_URL`, still honoured) |
 
 Optionally set `MANAGED_API_KEYS` for any out-of-band keys; webhook-minted keys
 do not need it (they resolve from the durable store by hash).
