@@ -39,6 +39,7 @@ pub const L402_CHALLENGE_EXPIRY_SECONDS: u64 = 900;
 /// Routes that require an L402 payment. Kept as one list so the middleware and
 /// the discovery document describe the same payable surface.
 pub const L402_PROTECTED_SUFFIXES: &[&str] = &[
+    "/verify",
     "/settle",
     "/ingress/iso20022",
     "/ingress/pain001",
@@ -642,6 +643,15 @@ mod tests {
     use super::*;
     use ax_test_utils::build_headers;
     use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn verify_is_payable_but_only_verify() {
+        assert!(is_strictly_protected_path("/api/v1/verify"));
+        assert!(is_strictly_protected_path("/verify"));
+        // A neighbouring private route must not become payable by suffix match.
+        assert!(!is_strictly_protected_path("/api/v1/identity/resolve"));
+        assert!(!is_strictly_protected_path("/api/v1/verify/worldcoin"));
+    }
 
     #[test]
     fn payment_required_v2_emits_base64_payment_required_object() {

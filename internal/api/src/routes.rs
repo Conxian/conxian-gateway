@@ -240,6 +240,20 @@ pub fn configure_routes(
         ))
         .with_state(state.clone());
 
+    // Agent-payable verification: the metered relay lane. Mounted on the public
+    // router with the L402 filter only, so an autonomous agent can obtain a
+    // challenge and pay per call without an institutional API key. The handler
+    // is a pure verification function: it moves no value and writes no state.
+    // Without a working Lightning backend the challenge fails closed (503), so
+    // this route never runs unpaid.
+    let paid_routes = Router::new()
+        .route("/verify", post(handlers::verify_attestation))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            l402_lightning_filter,
+        ))
+        .with_state(state.clone());
+
     let token_for_admin = api_token.clone();
     let admin_routes = Router::new()
         .route(
@@ -279,7 +293,6 @@ pub fn configure_routes(
         )
         .route("/state", get(handlers::get_state))
         .route("/treasury/syi", get(handlers::get_sovereign_yield_index))
-        .route("/verify", post(handlers::verify_attestation))
         .route("/identity/exchange", post(handlers::exchange_identity))
         .route("/identity/resolve", post(handlers::resolve_identity_v1))
         .route(
@@ -710,6 +723,7 @@ pub fn configure_routes(
             "/api/v1",
             public_routes
                 .merge(private_routes)
+                .merge(paid_routes)
                 .merge(alex_routes)
                 .merge(bitflow_routes)
                 .merge(managed_routes)
