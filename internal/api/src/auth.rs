@@ -273,7 +273,7 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
 
         (
             "POST",
-            "/verify" | "/identity/resolve" | "/identity/resolve/machine" | "/verify/worldcoin",
+            "/identity/resolve" | "/identity/resolve/machine" | "/verify/worldcoin",
         ) => Some("read:governance"),
         ("POST", "/canton/cbtc/verify" | "/canton/state/translate" | "/alex/prepare") => {
             Some("read:settlement")
@@ -390,7 +390,7 @@ mod tests {
             ("GET", "/api/v1/billing/usage/tenant_1"),
             ("GET", "/api/v1/billing/metered/tenant_1"),
             ("GET", "/api/v1/treasury/syi"),
-            ("POST", "/api/v1/verify"),
+            // /api/v1/verify is L402-payable (paid_routes), not bearer-protected.
             ("POST", "/api/v1/identity/exchange"),
             ("POST", "/api/v1/identity/resolve"),
             ("POST", "/api/v1/identity/resolve/machine"),
