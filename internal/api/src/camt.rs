@@ -905,7 +905,10 @@ mod now_iso8601_tests {
             .expect("clock")
             .as_secs();
         let (y, m, d) = utc_date_from_days((secs / 86_400) as i64);
-        assert!(stamp.starts_with(&format!("{y:04}-{m:02}-{d:02}T")), "{stamp}");
+        assert!(
+            stamp.starts_with(&format!("{y:04}-{m:02}-{d:02}T")),
+            "{stamp}"
+        );
         assert_eq!(stamp.len(), 19);
         assert_ne!(&stamp[..10], "2026-06-28");
     }

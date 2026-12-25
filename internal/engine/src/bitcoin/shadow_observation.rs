@@ -448,7 +448,6 @@ impl BitcoinCoreShadowObserverClient {
             Err(failure) => SourceObservation::unavailable(failure.category()),
         }
     }
-
 }
 
 #[async_trait]
@@ -461,14 +460,7 @@ impl BitcoinCoreShadowObserver for BitcoinCoreShadowObserverClient {
                 .map_err(|_| ShadowObserverFailure {
                     category: ObservationErrorCategory::Transport,
                 })?;
-        let (
-            network_info,
-            blockchain_info,
-            estimate_2,
-            estimate_6,
-            estimate_12,
-            mempool_info,
-        ) = tokio::join!(
+        let (network_info, blockchain_info, estimate_2, estimate_6, estimate_12, mempool_info) = tokio::join!(
             self.observe_network_info(),
             self.observe_blockchain_info(),
             self.observe_fee_estimate(SHADOW_FEE_TARGETS[0]),
@@ -1051,11 +1043,7 @@ mod tests {
         }
         assert_eq!(captured.len(), 7);
 
-        for method in [
-            "getnetworkinfo",
-            "getblockchaininfo",
-            "getmempoolinfo",
-        ] {
+        for method in ["getnetworkinfo", "getblockchaininfo", "getmempoolinfo"] {
             let request = captured
                 .iter()
                 .find(|request| request["method"] == method)

@@ -271,10 +271,9 @@ fn required_scope_for_request(method: &Method, raw_path: &str) -> Option<&'stati
             Some("write:settlement")
         }
 
-        (
-            "POST",
-            "/identity/resolve" | "/identity/resolve/machine" | "/verify/worldcoin",
-        ) => Some("read:governance"),
+        ("POST", "/identity/resolve" | "/identity/resolve/machine" | "/verify/worldcoin") => {
+            Some("read:governance")
+        }
         ("POST", "/canton/cbtc/verify" | "/canton/state/translate" | "/alex/prepare") => {
             Some("read:settlement")
         }

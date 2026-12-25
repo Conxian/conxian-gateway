@@ -183,9 +183,12 @@ impl PricingMode {
             return Self::Legacy;
         }
         match btc_usd_reference.and_then(parse_usd_per_btc_cents) {
-            Some(reference_cents_per_btc) => {
-                resolve_pricing(reference_cents_per_btc, buffer_bps, age_hours, max_age_hours)
-            }
+            Some(reference_cents_per_btc) => resolve_pricing(
+                reference_cents_per_btc,
+                buffer_bps,
+                age_hours,
+                max_age_hours,
+            ),
             None => Self::Unavailable,
         }
     }
