@@ -1,0 +1,146 @@
+{
+  "context": {
+    "current_block_height": 840010,
+    "next_state_root": "0x2121212121212121212121212121212122222222222222222222222222222222",
+    "previous_state_root": "0x1111111111111111111111111111111112121212121212121212121212121212"
+  },
+  "negative": [
+    {
+      "expect": "proof_rejected",
+      "name": "mutated_proof_byte",
+      "operation": {
+        "index": 17,
+        "kind": "flip_byte"
+      },
+      "restate": true,
+      "target": "proof"
+    },
+    {
+      "expect": "proof_rejected",
+      "name": "trailing_proof_byte",
+      "operation": {
+        "kind": "append_byte",
+        "value": "00"
+      },
+      "restate": true,
+      "target": "proof"
+    },
+    {
+      "expect": "public_inputs_rejected",
+      "name": "reordered_public_inputs",
+      "operation": {
+        "first": 0,
+        "kind": "swap",
+        "second": 1
+      },
+      "restate": true,
+      "target": "public_inputs"
+    },
+    {
+      "expect": "public_inputs_rejected",
+      "name": "mutated_witness_commitment",
+      "operation": {
+        "index": 0,
+        "kind": "flip_byte"
+      },
+      "restate": true,
+      "target": "witness_commitment"
+    },
+    {
+      "expect": "key_rejected",
+      "name": "unknown_verification_key",
+      "operation": {
+        "kind": "set",
+        "value": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "restate": true,
+      "target": "verification_key_id"
+    },
+    {
+      "expect": "statement_rejected",
+      "name": "mutated_statement_hash",
+      "operation": {
+        "index": 0,
+        "kind": "flip_byte"
+      },
+      "target": "statement_hash"
+    },
+    {
+      "expect": "public_inputs_rejected",
+      "name": "wrong_network",
+      "operation": {
+        "kind": "set",
+        "value": "mainnet"
+      },
+      "restate": true,
+      "target": "block_context.network"
+    },
+    {
+      "expect": "block_context_rejected",
+      "name": "anchor_above_current_height",
+      "operation": {
+        "kind": "set",
+        "value": 840011
+      },
+      "restate": true,
+      "target": "block_context.block_height"
+    }
+  ],
+  "positive": {
+    "envelope": {
+      "block_context": {
+        "block_hash": "3333333333333333333333333333333333333333333333333333333333333333",
+        "block_height": 840000,
+        "max_valid_height": 840144,
+        "network": "regtest"
+      },
+      "circuit_id": "conxian-nexus-state-transition-bn254-v1",
+      "curve": "bn254",
+      "proof": "52300be594682c6aaedc0816ed48b51e46da8355d746b7ed4aabb03825123fb02f212316c02b9bc907f3afc30585c390b8c3461164dd22c79dcdecfffd017a0c1795ba417c012a7b71509a6282e896c52d23f91a25fc2342f613c399023edca94cf509fc6195592ee58287fbe9fe79373646e971a9fdff1ca2332932d8ada296",
+      "public_inputs": [
+        "0000000000000000000000000000000011111111111111111111111111111111",
+        "0000000000000000000000000000000012121212121212121212121212121212",
+        "0000000000000000000000000000000021212121212121212121212121212121",
+        "0000000000000000000000000000000022222222222222222222222222222222",
+        "0000000000000000000000000000000000000000000000000000000000000004",
+        "00000000000000000000000000000000000000000000000000000000000cd140",
+        "0000000000000000000000000000000033333333333333333333333333333333",
+        "0000000000000000000000000000000033333333333333333333333333333333",
+        "0000000000000000000000000000000000000000000000000000000000000001",
+        "00000000000000000000000000000000000000000000000000000000000cd1d0",
+        "0000000000000000000000000000000044444444444444444444444444444444",
+        "0000000000000000000000000000000044444444444444444444444444444444"
+      ],
+      "schema_version": 1,
+      "statement_hash": "b3615b77ac891b403a1fd8a4ecef4ebaa9b98a8fd7afc3d8a1a009be4ca47ada",
+      "verification_key_id": "70026446f7f2f53e8fcd931410886f2a46ea73e6d5e2c0a39b63c8e68e4a0e58",
+      "witness_commitment": "4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    "expected": {
+      "proof_digest": "00a0161c28339ee43e08dbdc93d263b614f0e4166697bd9523d4df2d8fc267c4",
+      "receipt_id": "d3a1a2028fd1750e2655a386ecde7be1ed2025dd42f720b6268d536331f2e8f5",
+      "statement_hash": "b3615b77ac891b403a1fd8a4ecef4ebaa9b98a8fd7afc3d8a1a009be4ca47ada",
+      "verification_key_id": "70026446f7f2f53e8fcd931410886f2a46ea73e6d5e2c0a39b63c8e68e4a0e58"
+    },
+    "verification_key": "5335bde805f9c41311bf2d3e905fd1eceeb52a4f595b6da86825fc45a20ab1ad10718682fed98efbaa27411fb440eaa6cd6f2231a0e36bf3f27d9aa3eabd57240ee002b9d5e3000f96d0cf3b6bdf38a291116121715474c154ba85fd7fde73af8fe305b4199356aacb4ae2d2e5b0180f2aac994b44cf92ecd4e8b421e4ab4c1759c54d62c4a6e68a75d6f2b5a9be5f298a2c3f4157d4cd28bf1aa22b2dd71385e67c6c3763d66ad80c30121fcac17375defebe02fefbca403e40ebe176cfd81a5b851c7b2dc85bb3331904b19cd41bcdf446ed5313cd8cebc9f7291d64c0309c0d000000000000005055074d5b31bd812536ccc03f34db5d70dc97b1ca5244cbad5a9cb0631ed89ecd7925b24186c4e3b8bc262cec279c2554670a7de50a28cc857fe1af11b230b0dec4bfd96790a498b9b914d194f72e07c053d1bc9d432e5ebf9088c551d88f0368a87417a4f292f859f3f1275ec6df998858ae38635eb1a3b3c28cd41faf89ab1deb7131e22bde3b33a5ede330c1ade114800f7a28afa39a8d88b051b12acf9ed180675f5efbf8e9d2f1b09f10c8fd4c1b72037b3ff97020842603773c3a3203265c5bef552bad7aa604ba95cbe124b7d17277aed3a3f30ed9b1051693172d9eeeb2fa7a83acc3c91244a982cf36db1e8c0c46e9eabf2cf73897f911c5026fa82db37893453d75f79faafbb3a1aaeaf15d96b04de0291f5a3834219a6df53c9b00f7fda791e879a375c3ee2e61bacae8d43a20263fa073b573c909bca89c0e809968ffdf37134659a59f45077a69e2797b277ebefb958bd0358d944f24c455868a8a1547580cd70c72ea52d070adf7c2f87e0d7f2c3d9d9c8bc41eb2132a471f41a1b98bae06dff470306aedadeb7da2f043a5efed7e8dfb423f01ab9e26262e",
+    "verification_key_id": "70026446f7f2f53e8fcd931410886f2a46ea73e6d5e2c0a39b63c8e68e4a0e58"
+  },
+  "profile": {
+    "arkworks": [
+      "ark-groth16 0.6.0",
+      "ark-bn254 0.6.0",
+      "ark-serialize 0.6.0"
+    ],
+    "circuit": "PublicInputEqualityCircuit (fixture; no state-transition constraints)",
+    "circuit_id": "conxian-nexus-state-transition-bn254-v1",
+    "curve": "bn254",
+    "deterministic_seed": 361,
+    "framing": "SHA256(domain || u32_be(payload_length) || payload)",
+    "generator": "cargo run --example generate_bitvm_groth16_fixture",
+    "name": "groth16-state-transition-v1",
+    "proof_bytes": 128,
+    "public_input_count": 12,
+    "public_input_layout": "nexus-state-transition-v1",
+    "schema_version": 1
+  }
+}

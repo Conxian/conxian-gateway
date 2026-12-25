@@ -82,6 +82,11 @@ path = "tests/groth16_boundary.rs"
 required-features = ["mock-integrations"]
 
 [[test]]
+name = "nexus_state_transition_vector"
+path = "tests/nexus_state_transition_vector.rs"
+required-features = ["mock-integrations"]
+
+[[test]]
 name = "dlc_runtime_conformance"
 path = "tests/dlc_runtime_conformance.rs"
 required-features = ["dlc-runtime"]
