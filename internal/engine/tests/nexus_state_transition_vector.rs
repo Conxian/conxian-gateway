@@ -9,6 +9,9 @@
 //!
 //! * It proves Gateway's canonical statement encoding reproduces the statement
 //!   hash Nexus published. That is the join the cross-repo gate was missing.
+//! * It proves Gateway's proof digest reproduces Nexus's, on the shared
+//!   `CONXIAN-GROTH16-PROOF-DIGEST-V1` domain. Only `receipt_id` stays
+//!   Nexus-scoped, because Gateway computes no receipt ids yet.
 //! * It proves the envelope schema Gateway parses is the one Nexus emits:
 //!   twelve public-input slots, witness-commitment limbs in the final two.
 //! * It proves every published mutation is rejected at, or before, Gateway's
@@ -41,10 +44,10 @@ use std::task::{Context, Poll, Waker};
 const VECTOR_JSON: &str = include_str!("fixtures/groth16/nexus_state_transition_v1.json");
 
 /// SHA-256 of the vendored file. Refresh both together.
-const VECTOR_SHA256: &str = "272b271038a223f64ae2d20ccf40d810842f7686154eaf06964b078e893e63a7";
+const VECTOR_SHA256: &str = "29ab3c50207c6beaef266d2acd3e8b2b930f19e62be9c102c7df25699f747926";
 
 /// Nexus revision the vendored vector was copied from.
-const NEXUS_SOURCE_REVISION: &str = "a1e22172f3be025b23590c8ceb0adbb5acd60605";
+const NEXUS_SOURCE_REVISION: &str = "370b9c61539573e487dd56c66f7cc04509ad5bce";
 
 /// Public-input slots reserved by Nexus `nexus-state-transition-v1`.
 const NEXUS_PUBLIC_INPUT_COUNT: usize = 12;
@@ -386,18 +389,15 @@ fn positive_envelope_reproduces_the_published_statement_hash() {
     );
 }
 
-/// Nexus scopes its proof digest and receipt id to its own domains, while the
-/// statement hash and verification-key id use the shared `CONXIAN-GROTH16-*`
-/// contract domains. Both framing rules are `domain ‖ u32_be(len) ‖ payload`.
+/// The proof digest uses the shared contract domain, so Gateway and Nexus now
+/// agree on it. The receipt id stays Nexus-scoped: Gateway computes no receipt
+/// ids, so there is no shared receipt contract to align to, and the vector's
+/// `expected.receipt_id` is still a Nexus value rather than a Gateway one.
 ///
-/// So `expected.proof_digest` and `expected.receipt_id` in the vector are Nexus
-/// receipt values, not Gateway contract values. This test pins that boundary:
-/// it recomputes the Nexus digests to prove the vector is internally consistent,
-/// and asserts they are deliberately different from the contract digests so the
-/// gap cannot be mistaken for agreement later.
+/// Framing on both sides is `domain ‖ u32_be(len) ‖ payload`.
 #[test]
-fn nexus_receipt_values_are_nexus_scoped() {
-    const NEXUS_PROOF_DIGEST_DOMAIN: &[u8] = b"CONXIAN-NEXUS-CANONICAL-BITVM-PROOF-DIGEST-V1";
+fn proof_digest_is_shared_and_receipt_id_is_nexus_scoped() {
+    const SHARED_PROOF_DIGEST_DOMAIN: &[u8] = b"CONXIAN-GROTH16-PROOF-DIGEST-V1";
     const NEXUS_RECEIPT_ID_DOMAIN: &[u8] = b"CONXIAN-NEXUS-CANONICAL-BITVM-RECEIPT-ID-V1";
 
     let vector = vector();
@@ -405,30 +405,27 @@ fn nexus_receipt_values_are_nexus_scoped() {
         .expect("positive envelope parses");
     let expected = &vector["positive"]["expected"];
 
-    let nexus_proof_digest =
-        domain_separated_hash(NEXUS_PROOF_DIGEST_DOMAIN, request.proof.as_bytes());
     assert_eq!(
-        hex::encode(nexus_proof_digest),
+        hex::encode(request.proof.digest()),
         expected["proof_digest"].as_str().expect("proof digest"),
-        "the vector's proof digest must be the Nexus-domain digest"
+        "Gateway's proof digest must reproduce the shared contract digest"
+    );
+    assert_eq!(
+        request.proof.digest(),
+        domain_separated_hash(SHARED_PROOF_DIGEST_DOMAIN, request.proof.as_bytes()),
+        "the published proof digest must be the shared contract domain, not a repository-scoped one"
     );
 
     let mut receipt_payload = [0u8; 64];
     receipt_payload[..32].copy_from_slice(&request.statement_hash);
-    receipt_payload[32..].copy_from_slice(&nexus_proof_digest);
+    receipt_payload[32..].copy_from_slice(&request.proof.digest());
     assert_eq!(
         hex::encode(domain_separated_hash(
             NEXUS_RECEIPT_ID_DOMAIN,
             &receipt_payload
         )),
         expected["receipt_id"].as_str().expect("receipt id"),
-        "the vector's receipt id must be the Nexus-domain receipt"
-    );
-
-    assert_ne!(
-        request.proof.digest(),
-        nexus_proof_digest,
-        "Gateway's contract proof digest and Nexus's receipt proof digest must stay distinguishable"
+        "the receipt id must be derivable from the shared statement hash and proof digest"
     );
 }
 

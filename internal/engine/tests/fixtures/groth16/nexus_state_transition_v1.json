@@ -117,8 +117,8 @@
       "witness_commitment": "4444444444444444444444444444444444444444444444444444444444444444"
     },
     "expected": {
-      "proof_digest": "00a0161c28339ee43e08dbdc93d263b614f0e4166697bd9523d4df2d8fc267c4",
-      "receipt_id": "d3a1a2028fd1750e2655a386ecde7be1ed2025dd42f720b6268d536331f2e8f5",
+      "proof_digest": "f2cd3e98cf032bb6783818b2662355d7fc15ffbda69c4dba02464514402e218b",
+      "receipt_id": "0607121a29a9b79e9a8a1756a2004def420820346a2d32fce33d41bfbe8bac4a",
       "statement_hash": "b3615b77ac891b403a1fd8a4ecef4ebaa9b98a8fd7afc3d8a1a009be4ca47ada",
       "verification_key_id": "70026446f7f2f53e8fcd931410886f2a46ea73e6d5e2c0a39b63c8e68e4a0e58"
     },
