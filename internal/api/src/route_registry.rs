@@ -657,8 +657,11 @@ post_route_doc!(
     facilitator_settle_openapi,
 );
 
-pub const FACILITATOR_ROUTES: &[RouteSpec] =
-    &[FACILITATOR_SUPPORTED, FACILITATOR_VERIFY, FACILITATOR_SETTLE];
+pub const FACILITATOR_ROUTES: &[RouteSpec] = &[
+    FACILITATOR_SUPPORTED,
+    FACILITATOR_VERIFY,
+    FACILITATOR_SETTLE,
+];
 
 // --- Bearer private doc surface -------------------------------------------
 

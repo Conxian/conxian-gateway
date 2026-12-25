@@ -103,6 +103,9 @@ mod tests {
     #[test]
     fn surrounding_whitespace_is_trimmed() {
         let resolved = resolve(lookup(&[(PRIMARY, "  postgres://x\n")]));
-        assert_eq!(resolved, Some(("postgres://x".to_string(), Source::Primary)));
+        assert_eq!(
+            resolved,
+            Some(("postgres://x".to_string(), Source::Primary))
+        );
     }
 }

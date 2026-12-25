@@ -388,13 +388,30 @@ mod settlement_log_tests {
     #[test]
     fn a_truncated_line_does_not_lose_the_rest() {
         let path = temp_path("torn");
-        append_json_line(&path, &Row { id: "ok-1".into(), amount: 1 }).expect("append");
+        append_json_line(
+            &path,
+            &Row {
+                id: "ok-1".into(),
+                amount: 1,
+            },
+        )
+        .expect("append");
         {
             use std::io::Write;
-            let mut f = std::fs::OpenOptions::new().append(true).open(&path).expect("open");
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .expect("open");
             f.write_all(b"{\"id\":\"torn\"").expect("torn write");
         }
-        append_json_line(&path, &Row { id: "ok-2".into(), amount: 2 }).expect("append");
+        append_json_line(
+            &path,
+            &Row {
+                id: "ok-2".into(),
+                amount: 2,
+            },
+        )
+        .expect("append");
         let rows: VecDeque<Row> = load_json_lines(&path, 100);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].id, "ok-2");
@@ -408,6 +425,13 @@ mod settlement_log_tests {
         assert!(rows.is_empty());
 
         let unwritable = std::path::PathBuf::from("/proc/definitely-not-writable/log.jsonl");
-        assert!(append_json_line(&unwritable, &Row { id: "x".into(), amount: 0 }).is_err());
+        assert!(append_json_line(
+            &unwritable,
+            &Row {
+                id: "x".into(),
+                amount: 0
+            }
+        )
+        .is_err());
     }
 }

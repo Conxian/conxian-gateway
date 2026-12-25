@@ -31,7 +31,9 @@ fn main() {
         println!("cargo:rerun-if-changed=../../.git/HEAD");
     }
 
-    if let Some(commit) = env_or("CONXIAN_GIT_COMMIT", || capture("git", &["rev-parse", "HEAD"])) {
+    if let Some(commit) = env_or("CONXIAN_GIT_COMMIT", || {
+        capture("git", &["rev-parse", "HEAD"])
+    }) {
         println!("cargo:rustc-env=CONXIAN_GIT_COMMIT={commit}");
     }
 
