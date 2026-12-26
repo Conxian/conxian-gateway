@@ -222,13 +222,6 @@ pub fn configure_routes(
             "/billing/payfast/claim",
             post(crate::payfast::claim_handler),
         )
-        // Protocol-fee meter (#974): the market SDK posts a priced fee report
-        // here after each settlement; the GET returns the gateway's own
-        // aggregated report. Read-only accounting — no value moves.
-        .merge(crate::route_registry::mount_all(
-            Router::new(),
-            crate::route_registry::PUBLIC_FEE_ROUTES,
-        ))
         .with_state(state.clone());
 
     // Agent-payable verification: the metered relay lane. Mounted on the public

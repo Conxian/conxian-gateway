@@ -345,11 +345,10 @@ mod tests {
         assert!(!paths.contains_key("/api/v1/contributions/award"));
         assert!(!paths.contains_key("/api/v1/contributions/{contributor}"));
         assert!(!paths.contains_key("/api/v1/contributions/redeem"));
-        // The live liveness/readiness, fee-meter, build-identity and discovery
+        // The live liveness/readiness, build-identity and discovery
         // operations are served, so they are published.
         assert!(paths.contains_key("/api/v1/health/live"));
         assert!(paths.contains_key("/api/v1/health/ready"));
-        assert!(paths.contains_key("/api/v1/billing/fee-report"));
         assert!(paths.contains_key("/api/v1/version"));
         assert!(paths.contains_key("/.well-known/api-catalog"));
         assert!(paths.contains_key("/.well-known/x402"));

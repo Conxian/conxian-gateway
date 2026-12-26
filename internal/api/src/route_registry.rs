@@ -716,55 +716,6 @@ get_route_doc!(
 /// Bearer-authenticated diagnostic operations on the private router.
 pub const PRIVATE_DOC_ROUTES: &[RouteSpec] = &[CAPABILITIES, CHAINS_LIST];
 
-// --- Public fee meter surface ---------------------------------------------
-
-fn fee_report_get_openapi() -> Value {
-    json!({
-        "operationId": "feeReportGet",
-        "summary": "Aggregated protocol-fee report",
-        "security": [],
-        "responses": { "200": { "description": "Aggregated fee records." } }
-    })
-}
-
-fn fee_report_post_openapi() -> Value {
-    json!({
-        "operationId": "feeReportSubmit",
-        "summary": "Submit a priced fee report after settlement",
-        "security": [],
-        "requestBody": {
-            "required": true,
-            "content": { "application/json": { "schema": { "type": "object" } } }
-        },
-        "responses": { "200": { "description": "Report accepted." } }
-    })
-}
-
-get_route_doc!(
-    FEE_REPORT_GET,
-    "/billing/fee-report",
-    crate::protocol_fee::get_fee_report_handler,
-    "feeReportGet",
-    "Aggregated protocol-fee report",
-    AuthPlane::Public,
-    Availability::Live,
-    fee_report_get_openapi,
-);
-
-post_route_doc!(
-    FEE_REPORT_POST,
-    "/billing/fee-report",
-    crate::protocol_fee::submit_fee_report_handler,
-    "feeReportSubmit",
-    "Submit a priced fee report after settlement",
-    AuthPlane::Public,
-    Availability::Live,
-    fee_report_post_openapi,
-);
-
-/// Public protocol-fee meter (GET aggregates, POST accepts a report).
-pub const PUBLIC_FEE_ROUTES: &[RouteSpec] = &[FEE_REPORT_GET, FEE_REPORT_POST];
-
 // --- Agent core (managed) surface -----------------------------------------
 
 fn agent_root_openapi() -> Value {
@@ -1393,7 +1344,6 @@ pub fn extend_openapi(doc: &mut Value) {
     extend_openapi_group(doc, PUBLIC_BILLING_ROUTES);
     extend_openapi_group(doc, FACILITATOR_ROUTES);
     extend_openapi_group(doc, PRIVATE_DOC_ROUTES);
-    extend_openapi_group(doc, PUBLIC_FEE_ROUTES);
     extend_openapi_group(doc, AGENT_CORE_ROUTES);
     extend_openapi_group(doc, ROOT_ROUTES);
     extend_openapi_group(doc, ONBOARDING_OPERATOR_ROUTES);
@@ -1418,7 +1368,6 @@ pub fn registry_live_operations() -> Vec<(String, String)> {
     push_live(&mut out, PUBLIC_BILLING_ROUTES);
     push_live(&mut out, FACILITATOR_ROUTES);
     push_live(&mut out, PRIVATE_DOC_ROUTES);
-    push_live(&mut out, PUBLIC_FEE_ROUTES);
     push_live(&mut out, AGENT_CORE_ROUTES);
     push_live(&mut out, ROOT_ROUTES);
     push_live(&mut out, ONBOARDING_OPERATOR_ROUTES);
