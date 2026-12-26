@@ -29,13 +29,13 @@ Machine-to-machine callers can authenticate with the organization's short-lived 
 Institutional-grade middleware bridging Bitcoin and Stacks state logic with enterprise compliance.
 
 [![License](https://img.shields.io/badge/License-MIT%20%2B%20AGPL--3.0-blue.svg)](LICENSING.md)
-[![Status](https://img.shields.io/badge/Status-v0.1.5-orange.svg)](#status)
+[![Status](https://img.shields.io/badge/Status-v0.2.0-orange.svg)](#status)
 
 ## Purpose
-The Conxian Gateway provides a single API layer for observing, preparing, and routing across multiple Bitcoin layers. Live today: adapter health and unsigned-transaction preparation (Rootstock and Citrea), NWC relay, and RWA revenue verification. Settlement is **fail-closed and not yet available** — the BitVM2 settlement verifier is unconfigured and returns `VerifierUnavailable` (see [#1116](https://github.com/Conxian/conxian-gateway/issues/1116)). The gateway is non-custodial and holds no signing key material.
+The Conxian Gateway provides a single API layer for observing, preparing, and routing across multiple Bitcoin layers. Live today: adapter health and unsigned-transaction preparation (Rootstock and Citrea), NWC relay, and RWA revenue verification. Settlement is **attestation-gated and off by default**: `verify_bitvm_attestation` trusts an operator-configured `BITVM_TRUSTED_VERIFIERS` list and fails closed when none are set; `/agent/propose` never moves funds and `/agent/settle` requires a managed key. The protocol fee is not yet collected (see [#975](https://github.com/Conxian/conxian-gateway/issues/975)). The gateway is non-custodial and holds no signing key material.
 
 ## Status
-**Runtime implementation and deployment qualification are separate.** This repository contains Bitcoin and Stacks state-tracking runtime code (v0.1.5). Hosted deployment, provider connectivity and operation-specific production acceptance require current receipts under [#466](https://github.com/Conxian/conxian-gateway/issues/466); source, CI and a historical secret inventory do not establish those states. See [runtime initialization](docs/RUNTIME_INITIALIZATION.md) for the current minimum lane and its remaining deployment gates.
+**Runtime implementation and deployment qualification are separate.** This repository contains Bitcoin and Stacks state-tracking runtime code (v0.2.0). Hosted deployment, provider connectivity and operation-specific production acceptance require current receipts under [#466](https://github.com/Conxian/conxian-gateway/issues/466); source, CI and a historical secret inventory do not establish those states. See [runtime initialization](docs/RUNTIME_INITIALIZATION.md) for the current minimum lane and its remaining deployment gates.
 
 <!-- STARTUP-SECRET-CONTRACT:BEGIN -->
 ### Startup secret requirements

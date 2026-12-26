@@ -6,7 +6,8 @@ import sys
 import unittest
 
 from startup_secret_preflight import (CONDITIONAL, GROUPED, MULTI_CONDITIONAL, REQUIRED,
-                                      check, describe, markdown_contract)
+                                      check, describe, markdown_contract, secret_strength,
+                                      weak_secrets)
 
 SCRIPT = Path(__file__).with_name("startup_secret_preflight.py")
 
@@ -155,6 +156,35 @@ class StartupPreflightTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout), contract)
         self.assertNotIn("private-contract-test-value", result.stdout + result.stderr)
+
+    def test_strength_flags_short_and_low_variety_values_without_echoing_them(self):
+        self.assertFalse(secret_strength("short")["strong"])
+        self.assertFalse(secret_strength("a" * 64)["strong"])
+        self.assertTrue(secret_strength("Abcdefghijklmnopqrstuvwxyz012345!@#$")["strong"])
+        env = self.environment()
+        env["API_TOKEN"] = "short-value"
+        result = check(env, check_strength=True)
+        self.assertFalse(result["ready"])
+        self.assertIn("API_TOKEN", result["weak"])
+        self.assertNotIn("short-value", json.dumps(result))
+        self.assertFalse(check(self.environment(), check_strength=True)["ready"])
+
+    def test_strength_is_opt_in_and_sentinel_values_are_not_double_reported(self):
+        self.assertTrue(check(self.environment())["ready"])
+        strong = "Abcdefghijklmnopqrstuvwxyz012345!@#$"
+        env = {"API_TOKEN": strong, "OFFLINE_QUEUE_SECRET": strong,
+               "SETTLEMENT_INGRESS_SECRET": "sentinel_SETTLEMENT_INGRESS_SECRET"}
+        self.assertEqual(weak_secrets(env, REQUIRED), [])
+
+    def test_strength_cli_reports_keys_only(self):
+        env = {key: "private-weak-" + str(i) for i, key in enumerate(REQUIRED)}
+        result = subprocess.run([sys.executable, str(SCRIPT), "--require-strength"], env=env,
+                                capture_output=True, text=True, timeout=5, check=False)
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["weak"], sorted(REQUIRED))
+        for value in env.values():
+            self.assertNotIn(value, result.stdout + result.stderr)
 
     def test_every_enabled_provider_combination_has_the_correct_count(self):
         import itertools

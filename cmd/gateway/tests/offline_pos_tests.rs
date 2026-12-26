@@ -49,6 +49,7 @@ fn setup_app(
     ));
 
     let app_state = AppState {
+        counters: std::sync::Arc::new(conxian_api::RequestCounters::default()),
         coordinator: None,
         shared: state,
         persistence: None,

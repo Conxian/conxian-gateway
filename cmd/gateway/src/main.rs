@@ -475,6 +475,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Create AppState
     let app_state = AppState {
+        counters: std::sync::Arc::new(conxian_api::RequestCounters::default()),
         shared: state.clone(),
         persistence: Some(persistence.clone()),
         bitcoin_core_shadow_observer,

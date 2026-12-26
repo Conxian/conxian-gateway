@@ -203,6 +203,7 @@ fn create_test_app_with_lightning(lightning: Arc<LightningAdapter>) -> axum::Rou
     });
 
     let app_state = AppState {
+        counters: std::sync::Arc::new(conxian_api::RequestCounters::default()),
         coordinator: None,
         shared,
         persistence: Some(persistence),

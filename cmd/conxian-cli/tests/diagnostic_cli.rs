@@ -47,6 +47,7 @@ fn init_templates_match_startup_inputs_without_embedding_secrets_in_compose() {
     assert!(env.contains("CONXIAN_NETWORK=mainnet"));
     assert!(!env.contains("GATEWAY_PORT="));
     assert!(!env.contains("DATABASE_URL="));
+    assert!(env.contains("M2M_GATEWAY_AUTH_MODE='legacy'"));
     assert!(env.contains("GATEWAY_STATE_PATH='/usr/app/gateway_state.json'"));
     assert!(env.contains("GATEWAY_PERSISTENCE_MODE='exclusive-local-writer'"));
     for mode in [
@@ -301,6 +302,62 @@ fn doctor_validates_the_install_file_and_passes_once_placeholders_are_replaced()
     let out = String::from_utf8_lossy(&ready.stdout);
     assert!(out.contains("\"ok\":true"));
     assert!(out.contains("\"install_problems\":[]"));
+}
+
+#[test]
+fn doctor_strength_flags_weak_secrets_by_key_only() {
+    let install = Install::new();
+    install.fill();
+    let out = install.run(&["doctor", "--strength"]);
+    assert!(!out.status.success(), "weak values must fail --strength");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("weak: API_TOKEN"),
+        "must name weak keys: {text}"
+    );
+    assert!(
+        !text.contains("a-real-strong-token"),
+        "must not echo values"
+    );
+}
+
+#[test]
+fn doctor_require_m2m_fails_while_the_template_is_legacy() {
+    let install = Install::new();
+    install.fill();
+    let out = install.run(&["doctor", "--require-m2m"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("M2M auth: FAIL"));
+}
+
+#[test]
+fn doctor_accepts_dual_m2m_only_with_a_strong_jwt_secret() {
+    let install = Install::new();
+    install.fill();
+    let path = install.0 .0.join(".env.production");
+    let body = format!(
+        "{}M2M_GATEWAY_AUTH_MODE='dual'\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, body).unwrap();
+
+    let missing = install.run(&["doctor", "--require-m2m"]);
+    assert!(
+        !missing.status.success(),
+        "dual without a JWT secret must fail"
+    );
+
+    let body = format!(
+        "{}\nGATEWAY_JWT_SECRET='Abcdefghijklmnopqrstuvwxyz012345!@#$'\n",
+        std::fs::read_to_string(&path).unwrap()
+    );
+    std::fs::write(&path, body).unwrap();
+    let ready = install.run(&["doctor", "--require-m2m"]);
+    assert!(
+        ready.status.success(),
+        "dual with a strong secret must pass: {}",
+        String::from_utf8_lossy(&ready.stdout)
+    );
 }
 
 #[test]

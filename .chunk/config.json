@@ -1,0 +1,25 @@
+{
+  "commands": [
+    {
+      "name": "install",
+      "run": "cargo fetch --locked",
+      "local": true
+    },
+    {
+      "name": "fmt",
+      "run": "cargo fmt --all -- --check",
+      "local": true
+    },
+    {
+      "name": "test",
+      "run": "cargo test --locked",
+      "role": "gate",
+      "timeout": 1800,
+      "local": true
+    }
+  ],
+  "vcs": {
+    "org": "Conxian",
+    "repo": "conxian-gateway"
+  }
+}

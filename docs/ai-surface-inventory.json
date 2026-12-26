@@ -1,0 +1,130 @@
+{
+  "generated_by": "scripts/ai_surface_inventory.py",
+  "issue": "conxian-business#2869",
+  "scope": "gateway AI/inference routes",
+  "prefixes": [
+    "/agent",
+    "/nwc",
+    "/rwa",
+    "/inference"
+  ],
+  "summary": {
+    "total": 10,
+    "real": 10,
+    "stub": 0,
+    "unclassified": 0
+  },
+  "surfaces": [
+    {
+      "path": "/agent",
+      "method": "get",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "cmd/conxian-cli/src/main.rs",
+        "internal/api/src/capabilities.rs",
+        "internal/api/src/discovery.rs",
+        "internal/api/src/tenant.rs",
+        "internal/api/src/usage_meter.rs",
+        "internal/api/tests/onboarding_pg.rs"
+      ]
+    },
+    {
+      "path": "/agent/account",
+      "method": "get",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "internal/api/src/billing.rs",
+        "internal/api/src/discovery.rs"
+      ]
+    },
+    {
+      "path": "/agent/capabilities",
+      "method": "get",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "internal/api/src/capabilities.rs"
+      ]
+    },
+    {
+      "path": "/agent/chains",
+      "method": "get",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "cmd/gateway/tests/api_tests.rs",
+        "internal/api/src/capabilities.rs"
+      ]
+    },
+    {
+      "path": "/agent/keys/rotate",
+      "method": "post",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "internal/api/src/discovery.rs",
+        "internal/api/src/paystack_checkout.rs"
+      ]
+    },
+    {
+      "path": "/agent/propose",
+      "method": "post",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "cmd/gateway/tests/api_tests.rs",
+        "internal/api/src/capabilities.rs",
+        "internal/api/src/discovery.rs"
+      ]
+    },
+    {
+      "path": "/agent/settle",
+      "method": "post",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "cmd/gateway/tests/api_tests.rs",
+        "internal/api/src/capabilities.rs",
+        "internal/api/src/discovery.rs",
+        "internal/api/src/usage_meter.rs"
+      ]
+    },
+    {
+      "path": "/agent/verify",
+      "method": "post",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "cmd/gateway/tests/api_tests.rs",
+        "internal/api/src/capabilities.rs",
+        "internal/compliance/src/verifier.rs",
+        "internal/engine/src/bitcoin/dlc_oracle.rs"
+      ]
+    },
+    {
+      "path": "/nwc/relay",
+      "method": "post",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "internal/api/src/auth.rs",
+        "internal/api/src/discovery.rs",
+        "internal/api/src/usage_meter.rs"
+      ]
+    },
+    {
+      "path": "/rwa/machine/verify-revenue",
+      "method": "post",
+      "class": "real",
+      "reason": null,
+      "test_references": [
+        "cmd/gateway/tests/canton_m2m_tests.rs",
+        "internal/api/src/auth.rs",
+        "internal/api/src/discovery.rs",
+        "internal/api/src/usage_meter.rs"
+      ]
+    }
+  ]
+}
