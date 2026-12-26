@@ -37,7 +37,8 @@ jobs:
 workflows:
   ci:
     jobs:
-      - conxian/promotion-policy
+      - conxian/promotion-policy:
+          name: promotion-policy
       - conxian/rust-test:
           name: test
       - js-tests:
