@@ -8,19 +8,38 @@
 version: 2.1
 
 orbs:
-  conxian: conxian/ci@0.1.1
+  conxian: conxian/ci@0.2.0
+
+jobs:
+  # CircleCI Smarter Testing for the JS side. The `js` suite (.circleci/test-suites.yml,
+  # vitest) excludes apps/control-plane, whose Playwright spec belongs to Playwright.
+  # CLI + testsuite extension are pre-installed in the container; do not install the local
+  # extension in CI. Rust stays on the shared orb job.
+  js-tests:
+    docker:
+      - image: cimg/node:26.13.1
+    parallelism: 2
+    resource_class: medium
+    steps:
+      - checkout
+      - run:
+          name: install pnpm 12.21.0
+          command: |
+            command -v pnpm >/dev/null 2>&1 && pnpm --version | grep -qx 12.21.0 && exit 0
+            sudo npm install --global pnpm@12.21.0
+      - run:
+          name: install workspace
+          command: pnpm install --frozen-lockfile --ignore-scripts
+      - run:
+          name: test (split by timing across nodes, results to the Tests tab)
+          command: circleci testsuite run "js"
 
 workflows:
   ci:
     jobs:
+      - conxian/promotion-policy:
+          name: promotion-policy
       - conxian/rust-test:
           name: test
-      # apps/control-plane holds a Playwright spec that vitest's default include picks up
-      # and crashes on, so the JS selection is named explicitly.
-      - conxian/node-test:
-          name: js-tests
-          package_manager: pnpm
-          lockfile: pnpm-lock.yaml
-          runner: vitest
-          target: packages examples
+      - js-tests:
           requires: [test]

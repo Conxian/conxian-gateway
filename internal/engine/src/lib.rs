@@ -23,10 +23,9 @@ pub use bitcoin::{
     BabylonMainChainResponse, BabylonPagination, BabylonTipResponse, BitVm3Adapter, BitVmAdapter,
     BitcoinCoreShadowObservation, BitcoinCoreShadowObserver, BitcoinCoreShadowObserverClient,
     BitcoinListener, BitcoinRpc, BitcoinRpcClient, BtcHeaderInfo, CoreBestBlockStats,
-    CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, DeploymentAlias, DeploymentObservation,
-    DeploymentObservationStatus, DeploymentReportedState, DeploymentSourceScope, EsploraRpc,
-    FedimintAdapter, FeeBumpPolicyConfig, FeeEstimateAvailability, FeeEstimateObservation,
-    FeeRateUnit, LiquidAdapter, MempoolOrchestrator, NodeRgbAdapter, ObservationAvailability,
+    CoreBlockchainInfo, CoreMempoolInfo, CoreNetworkInfo, EsploraRpc, FedimintAdapter,
+    FeeBumpPolicyConfig, FeeEstimateAvailability, FeeEstimateObservation, FeeRateUnit,
+    LiquidAdapter, MempoolOrchestrator, NodeRgbAdapter, ObservationAvailability,
     ObservationErrorCategory, ShadowObserverFailure, SourceObservation, StashResolver,
     StrataAdapter, SHADOW_FEE_TARGETS,
 };

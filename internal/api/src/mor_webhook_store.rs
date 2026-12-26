@@ -251,7 +251,7 @@ pub const BILLING_STATE_MIGRATION: &str =
 
 /// Applies the idempotent schema migrations to `pool`.
 ///
-/// Call once at startup when `MOR_WEBHOOK_DATABASE_URL` is configured so the
+/// Call once at startup when `DATABASE_URL` is configured so the
 /// durable stores have their tables before any webhook, managed-auth lookup or
 /// onboarding request is served. Fails closed: an error is returned to the
 /// caller rather than swallowed, so a half-provisioned schema is never served.

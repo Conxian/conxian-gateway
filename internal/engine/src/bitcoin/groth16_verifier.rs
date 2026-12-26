@@ -1064,4 +1064,22 @@ mod tests {
         assert!(Groth16Proof::from_bytes(vec![1u8; GROTH16_COMPRESSED_PROOF_BYTES - 1]).is_err());
         assert!(Groth16Proof::from_bytes(vec![0u8; GROTH16_COMPRESSED_PROOF_BYTES]).is_err());
     }
+
+    #[test]
+    fn canonical_domains_match_the_documented_contract() {
+        // These four strings are the cross-repository contract. `Conxian/conxian-nexus`
+        // pins the same values in tests/groth16_domain_contract_test.rs, and its
+        // canonical BitVM runtime used to hash proofs under a different prefix, so the
+        // same proof produced two digests. Editing one side alone must fail here first.
+        assert_eq!(
+            STATEMENT_ENCODING_DOMAIN,
+            b"CONXIAN-GROTH16-STATEMENT-ENCODING-V1"
+        );
+        assert_eq!(STATEMENT_HASH_DOMAIN, b"CONXIAN-GROTH16-STATEMENT-HASH-V1");
+        assert_eq!(
+            VERIFICATION_KEY_ID_DOMAIN,
+            b"CONXIAN-GROTH16-VERIFICATION-KEY-ID-V1"
+        );
+        assert_eq!(PROOF_DIGEST_DOMAIN, b"CONXIAN-GROTH16-PROOF-DIGEST-V1");
+    }
 }

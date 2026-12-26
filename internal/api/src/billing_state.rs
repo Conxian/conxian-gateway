@@ -5,7 +5,7 @@
 //!   * the per-invoice activation guard that makes `verify` idempotent.
 //!
 //! The in-memory backend is the default (single process, tests). The Postgres
-//! backend is installed when `MOR_WEBHOOK_DATABASE_URL` is configured, so the
+//! backend is installed when `DATABASE_URL` is configured (legacy: `MOR_WEBHOOK_DATABASE_URL`), so the
 //! `INSERT ... ON CONFLICT DO NOTHING` paths below become the cross-replica
 //! arbitration point.
 

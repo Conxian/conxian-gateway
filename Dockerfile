@@ -16,6 +16,16 @@ WORKDIR /usr/src/app
 # workspace can neither model all targets nor prove the shipped binary's source.
 COPY . .
 
+# Build identity is baked in at compile time by option_env! in internal/api. Without
+# these args the image reports commit/built_at as "unknown" and a deployment cannot
+# prove which commit it is serving. deploy-do.yml sets the same values for bare builds.
+ARG CONXIAN_GIT_COMMIT=unknown
+ARG CONXIAN_BUILT_AT=unknown
+ARG CONXIAN_GIT_DIRTY=false
+ENV CONXIAN_GIT_COMMIT=${CONXIAN_GIT_COMMIT} \
+    CONXIAN_BUILT_AT=${CONXIAN_BUILT_AT} \
+    CONXIAN_GIT_DIRTY=${CONXIAN_GIT_DIRTY}
+
 # Build actual binary
 RUN cargo build --release --locked --bin gateway
 

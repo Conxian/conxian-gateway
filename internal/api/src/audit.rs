@@ -260,6 +260,7 @@ impl AuditSink for PostgresAuditSink {
     fn record(&self, event: AuditEvent) {
         if self.tx.try_send(event).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
+            AUDIT_DROPPED_TOTAL.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -300,6 +301,19 @@ pub fn shared_backend_requested() -> bool {
 }
 
 static GLOBAL_AUDIT_SINK: OnceLock<Arc<dyn AuditSink>> = OnceLock::new();
+
+/// Process-wide count of events dropped because a sink could not keep up.
+///
+/// The per-sink counter is not reachable through `Arc<dyn AuditSink>`, so the
+/// drop path also increments this global. It is exported as
+/// `conxian_audit_events_dropped_total`; without an export, silent audit loss
+/// is indistinguishable from a quiet system.
+static AUDIT_DROPPED_TOTAL: AtomicU64 = AtomicU64::new(0);
+
+/// Events dropped process-wide because a sink could not keep up.
+pub fn dropped_total() -> u64 {
+    AUDIT_DROPPED_TOTAL.load(Ordering::Relaxed)
+}
 
 /// Install the process-wide shared audit sink (called once at startup).
 pub fn set_global_audit_sink(sink: Arc<dyn AuditSink>) {

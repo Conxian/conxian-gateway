@@ -1,0 +1,30 @@
+name: AI surface inventory
+
+# Phase 0 of the Open Inference workstream (conxian-business#2869): every
+# AI/inference surface carries a class and the evidence for it, and the
+# inventory is generated. A live surface with no test fails the build.
+#
+# Created by an AI agent (OpenHands) on behalf of the operator.
+
+on:
+  pull_request:
+    paths:
+      - "internal/api/src/route_registry.rs"
+      - "internal/api/src/**"
+      - "cmd/**"
+      - "scripts/ai_surface_inventory.py"
+      - "docs/ai-surface-inventory.json"
+      - "docs/AI_SURFACE_INVENTORY.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    name: AI surface inventory
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check the inventory is current and nothing is unclassified
+        run: python3 scripts/ai_surface_inventory.py --check

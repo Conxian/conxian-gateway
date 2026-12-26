@@ -1,5 +1,8 @@
 # Conxian Master Reconnaissance & Architecture Review
 
+> **Historical snapshot (v0.1.5, 2026-09-16).** The current workspace version is v0.2.0
+> (`Cargo.toml`); this report is preserved as a dated record, not a current-state claim.
+
 **Version:** 0.1.5
 **Date:** September 16, 2026
 **Author:** Lead Systems Engineer (Jules)

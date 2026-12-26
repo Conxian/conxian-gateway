@@ -581,6 +581,88 @@ post_route_doc!(
 /// router.
 pub const PUBLIC_BILLING_ROUTES: &[RouteSpec] = &[BILLING_QUOTE, BILLING_SUBSCRIBE, BILLING_VERIFY];
 
+// --- x402 facilitator (public, non-custodial) ------------------------------
+
+fn facilitator_supported_openapi() -> Value {
+    json!({
+        "operationId": "facilitatorSupported",
+        "summary": "List the x402 payment kinds this gateway can verify and settle",
+        "description": "Returns every (scheme, network) pair the facilitator implements. Today that is l402 on lightning only; no EVM rail is advertised because none is implemented.",
+        "responses": { "200": { "description": "Supported kinds." } }
+    })
+}
+
+fn facilitator_verify_openapi() -> Value {
+    json!({
+        "operationId": "facilitatorVerify",
+        "summary": "Verify an x402 payment proof without settling it",
+        "description": "Validates the scheme, network, resource binding, macaroon signature, preimage and expiry caveat. Returns isValid=false with a reason; it never guesses. No funds are held or moved.",
+        "requestBody": {
+            "required": true,
+            "content": { "application/json": { "schema": { "type": "object" } } }
+        },
+        "responses": {
+            "200": { "description": "Verification result (isValid plus invalidReason)." },
+            "422": { "description": "Malformed request body." }
+        }
+    })
+}
+
+fn facilitator_settle_openapi() -> Value {
+    json!({
+        "operationId": "facilitatorSettle",
+        "summary": "Settle an x402 payment proof, exactly once",
+        "description": "Verifies the proof, then claims the committed payment hash so a replay cannot settle twice. Returns success=false with errorReason=duplicate_settlement on a replay. Non-custodial: transaction is the payment hash, not a transfer.",
+        "requestBody": {
+            "required": true,
+            "content": { "application/json": { "schema": { "type": "object" } } }
+        },
+        "responses": {
+            "200": { "description": "Settled; transaction is the committed payment hash." },
+            "422": { "description": "Verification failed; see errorReason." }
+        }
+    })
+}
+
+get_route_doc!(
+    FACILITATOR_SUPPORTED,
+    "/facilitator/supported",
+    crate::facilitator::supported_handler,
+    "facilitatorSupported",
+    "x402 payment kinds the gateway can verify and settle (public)",
+    AuthPlane::Public,
+    Availability::Live,
+    facilitator_supported_openapi,
+);
+
+post_route_doc!(
+    FACILITATOR_VERIFY,
+    "/facilitator/verify",
+    crate::facilitator::verify_handler,
+    "facilitatorVerify",
+    "Verify an x402 payment proof (public, non-custodial)",
+    AuthPlane::Public,
+    Availability::Live,
+    facilitator_verify_openapi,
+);
+
+post_route_doc!(
+    FACILITATOR_SETTLE,
+    "/facilitator/settle",
+    crate::facilitator::settle_handler,
+    "facilitatorSettle",
+    "Settle an x402 payment proof exactly once (public, non-custodial)",
+    AuthPlane::Public,
+    Availability::Live,
+    facilitator_settle_openapi,
+);
+
+pub const FACILITATOR_ROUTES: &[RouteSpec] = &[
+    FACILITATOR_SUPPORTED,
+    FACILITATOR_VERIFY,
+    FACILITATOR_SETTLE,
+];
+
 // --- Bearer private doc surface -------------------------------------------
 
 fn capabilities_openapi() -> Value {
@@ -1309,6 +1391,7 @@ pub fn extend_openapi(doc: &mut Value) {
     extend_openapi_group(doc, AGENT_SURFACE_ROUTES);
     extend_openapi_group(doc, PUBLIC_ROUTES);
     extend_openapi_group(doc, PUBLIC_BILLING_ROUTES);
+    extend_openapi_group(doc, FACILITATOR_ROUTES);
     extend_openapi_group(doc, PRIVATE_DOC_ROUTES);
     extend_openapi_group(doc, PUBLIC_FEE_ROUTES);
     extend_openapi_group(doc, AGENT_CORE_ROUTES);
@@ -1333,6 +1416,7 @@ pub fn registry_live_operations() -> Vec<(String, String)> {
     push_live(&mut out, AGENT_SURFACE_ROUTES);
     push_live(&mut out, PUBLIC_ROUTES);
     push_live(&mut out, PUBLIC_BILLING_ROUTES);
+    push_live(&mut out, FACILITATOR_ROUTES);
     push_live(&mut out, PRIVATE_DOC_ROUTES);
     push_live(&mut out, PUBLIC_FEE_ROUTES);
     push_live(&mut out, AGENT_CORE_ROUTES);

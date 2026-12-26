@@ -170,6 +170,7 @@ fn make_test_state(lightning: Arc<LightningAdapter>) -> AppState {
         replay_claims: Mutex::new(HashSet::new()),
     });
     AppState {
+        counters: std::sync::Arc::new(conxian_api::RequestCounters::default()),
         coordinator: None,
         shared: state,
         persistence: None,

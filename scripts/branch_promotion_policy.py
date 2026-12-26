@@ -96,7 +96,12 @@ CHECKS_GREEN_RE = re.compile(
     r"^[-*]?\s*Required checks:\s*`?green`?\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
-CI_RUN_URL_RE = re.compile(r"https://github\.com/[^\s)]+/actions/runs/[0-9]+")
+CI_RUN_URL_RE = re.compile(
+    r"(?:https://github\.com/[^\s)]+/actions/runs/[0-9]+"
+    r"|https://app\.circleci\.com/(?:pipelines/gh/[^\s)]+"
+    r"|workflow/[0-9a-f-]{36}"
+    r"|job/[0-9a-f-]{36}))"
+)
 BODY_SHA_RE = re.compile(r"^[-*]\s*Promotion source SHA:\s*`?([0-9a-f]{40})`?\s*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -197,8 +202,9 @@ def _validate_system_gated_evidence(ctx: PullRequestContext, errors: list[str]) 
     body = ctx.body or ""
     if not CI_RUN_URL_RE.search(body):
         errors.append(
-            "System-gated evidence requires a CI run URL "
-            "(https://github.com/<org>/<repo>/actions/runs/<id>) for the promotion commit."
+            "System-gated evidence requires a CI run URL for the promotion commit: a "
+            "CircleCI pipeline or workflow (https://app.circleci.com/pipelines/gh/<org>/<repo>/<number>) "
+            "or a GitHub Actions run (https://github.com/<org>/<repo>/actions/runs/<id>)."
         )
     if not CHECKS_GREEN_RE.search(body):
         errors.append(

@@ -52,7 +52,7 @@ Create an annotated tag on the exact commit that passed preflight, then push the
 tag:
 
 ```bash
-VERSION=0.1.5
+VERSION=0.2.0
 git checkout main
 git pull --ff-only origin main
 git tag -a "v${VERSION}" -m "Release v${VERSION}"
@@ -170,7 +170,7 @@ Download the archive, SBOM, checksum manifest, and provenance bundle from the
 release page, then run:
 
 ```bash
-VERSION=0.1.5
+VERSION=0.2.0
 TARGET=x86_64-unknown-linux-gnu
 mkdir -p "verify-v${VERSION}"
 # Place the four downloaded assets in verify-v${VERSION}/.

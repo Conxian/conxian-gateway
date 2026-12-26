@@ -1,6 +1,6 @@
 use crate::AppState;
 use axum::{
-    extract::{Request, State},
+    extract::{MatchedPath, Request, State},
     middleware::Next,
     response::Response,
 };
@@ -9,7 +9,14 @@ use tracing::info;
 
 pub async fn latency_tracker(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let start = Instant::now();
-    let path = req.uri().path().to_string();
+    // Prefer the matched route template (`/api/v1/chains/{chain}`) so that
+    // parameterised paths do not blow up log cardinality; requests that match no
+    // route fall back to the raw path.
+    let path = req
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|matched| matched.as_str().to_string())
+        .unwrap_or_else(|| req.uri().path().to_string());
     let method = req.method().to_string();
 
     let response = next.run(req).await;
@@ -23,16 +30,9 @@ pub async fn latency_tracker(State(state): State<AppState>, req: Request, next: 
         "API Request processed"
     );
 
-    if let Ok(mut s) = state.shared.write() {
-        s.metrics.total_requests += 1;
-        if path.contains("/health") {
-            s.metrics.health_requests += 1;
-        } else if path.contains("/metrics") {
-            s.metrics.metrics_requests += 1;
-        } else if path.contains("/state") {
-            s.metrics.state_requests += 1;
-        }
-    }
+    // Lock-free: the counters are atomics, so counting never serialises the
+    // request path against handlers holding the state lock.
+    state.counters.record_request(&path);
 
     response
 }
