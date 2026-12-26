@@ -5,7 +5,7 @@ Proves the revenue assembly connects, on a laptop, with no merchant account
 and no money moved:
 
     checkout -> provider verify -> claim -> managed key in Postgres
-             -> metered usage -> protocol fee report
+             -> metered usage
 
 The payment provider is stubbed via PAYSTACK_API_BASE, so the real gateway code
 paths (request building, transaction validation, key minting, persistence) run
