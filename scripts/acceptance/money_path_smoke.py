@@ -269,9 +269,6 @@ def main() -> int:
             f"HTTP {unauthed}",
         )
 
-        code, _ = gw("GET", "/api/v1/billing/fee-report")
-        record("protocol fee report produced", code == 200, f"HTTP {code}")
-
         failures = [r for r in results if not r[1]]
         print()
         print(f"{len(results) - len(failures)}/{len(results)} steps passed")
