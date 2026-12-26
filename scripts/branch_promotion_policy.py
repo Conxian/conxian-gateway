@@ -97,6 +97,11 @@ CHECKS_GREEN_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 CI_RUN_URL_RE = re.compile(r"https://github\.com/[^\s)]+/actions/runs/[0-9]+")
+# CircleCI is the live CI for this estate (GitHub Actions is the legacy lane and is failing
+# org-wide). Accept a CircleCI workflow/pipeline URL in place of an Actions run URL as the
+# "CI run for the promotion commit" token, so a legitimately green CircleCI promotion can
+# satisfy the system-gated evidence without fabricating an Actions run.
+CIRCLECI_RUN_URL_RE = re.compile(r"https://app\.circleci\.com/(?:workflow|pipelines)/[^\s)]+")
 BODY_SHA_RE = re.compile(r"^[-*]\s*Promotion source SHA:\s*`?([0-9a-f]{40})`?\s*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -195,10 +200,11 @@ def _bootstrap_matches(ctx: PullRequestContext, exception: BootstrapException) -
 # result: PASS` token. A placeholder or a missing token fails closed.
 def _validate_system_gated_evidence(ctx: PullRequestContext, errors: list[str]) -> None:
     body = ctx.body or ""
-    if not CI_RUN_URL_RE.search(body):
+    if not (CI_RUN_URL_RE.search(body) or CIRCLECI_RUN_URL_RE.search(body)):
         errors.append(
-            "System-gated evidence requires a CI run URL "
-            "(https://github.com/<org>/<repo>/actions/runs/<id>) for the promotion commit."
+            "System-gated evidence requires a CI run URL for the promotion commit: either "
+            "a GitHub Actions run (https://github.com/<org>/<repo>/actions/runs/<id>) or a "
+            "CircleCI run (https://app.circleci.com/workflow/<id>)."
         )
     if not CHECKS_GREEN_RE.search(body):
         errors.append(
