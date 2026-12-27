@@ -21,10 +21,10 @@ bitcoin = { workspace = true }
 hex = "0.4.3"
 rand = "0.10"
 chrono = { workspace = true }
-serde_jcs = "0.4.0"
+serde_jcs = "1.0.0"
 uuid = { version = "1.23.2", features = ["v4"] }
 tokio = { workspace = true, features = ["full"] }
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 hmac = "0.13.0"
 sha2 = "0.11.0"
 base64 = "0.23.1"
