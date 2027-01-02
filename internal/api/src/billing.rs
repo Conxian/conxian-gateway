@@ -40,12 +40,20 @@ pub const PLAN_STARTER_AMOUNT_SATS: u64 = 0;
 pub const PLAN_INDIE_AMOUNT_SATS: u64 = 37_700; // legacy floor; USD quote is authoritative
 pub const PLAN_BUSINESS_AMOUNT_SATS: u64 = 128_000; // legacy floor; USD quote is authoritative
 pub const PLAN_PRO_AMOUNT_SATS: u64 = 100_000; // legacy alias -> Business
+pub const PLAN_MANAGED_AMOUNT_SATS: u64 = 222_222; // legacy floor; USD quote is authoritative
 pub const PLAN_ENTERPRISE_AMOUNT_SATS: u64 = 1_000_000;
 
-/// Declared USD targets per plan, in cents. `None` means no fixed USD price:
-/// free (starter) or custom (enterprise).
-pub const PLAN_INDIE_USD_CENTS: Option<u64> = Some(2_900);
-pub const PLAN_BUSINESS_USD_CENTS: Option<u64> = Some(9_900);
+/// Declared USD targets per plan, in cents. Every plan carries one, because a
+/// plan with no target falls back to its sats floor and that number is a stale
+/// fiat price by the time anyone reads it (ADR-016 §4).
+pub const PLAN_STARTER_USD_CENTS: Option<u64> = Some(1_900);
+pub const PLAN_INDIE_USD_CENTS: Option<u64> = Some(9_900);
+pub const PLAN_MANAGED_USD_CENTS: Option<u64> = Some(20_000);
+pub const PLAN_BUSINESS_USD_CENTS: Option<u64> = Some(29_900);
+/// The enterprise floor, not a list price. It is the published bottom of the
+/// tokenization band (EUR 3,000-5,000/month normalised at 1.0561 USD/EUR) and
+/// the rung is sold as a 12-month corridor programme, not a monthly seat.
+pub const PLAN_ENTERPRISE_USD_CENTS: Option<u64> = Some(300_000);
 
 /// A subscription plan. `amount_sats` is the canonical sats floor. When the plan
 /// has a USD target and a reference is configured, the quote derives sats from
@@ -68,14 +76,14 @@ pub const PLAN_ENTERPRISE: SubscriptionPlan = SubscriptionPlan {
     id: "enterprise",
     amount_sats: PLAN_ENTERPRISE_AMOUNT_SATS,
     tier: "enterprise",
-    usd_cents: None,
+    usd_cents: PLAN_ENTERPRISE_USD_CENTS,
 };
 
 pub const PLAN_STARTER: SubscriptionPlan = SubscriptionPlan {
     id: "starter",
     amount_sats: PLAN_STARTER_AMOUNT_SATS,
     tier: "starter",
-    usd_cents: None,
+    usd_cents: PLAN_STARTER_USD_CENTS,
 };
 pub const PLAN_INDIE: SubscriptionPlan = SubscriptionPlan {
     id: "indie",
@@ -89,11 +97,22 @@ pub const PLAN_BUSINESS: SubscriptionPlan = SubscriptionPlan {
     tier: "business",
     usd_cents: PLAN_BUSINESS_USD_CENTS,
 };
+/// The metered mid rung the price book calls `managed_base`. It existed in the
+/// book and on the site while `plan_by_id` answered `None` for it, so a tenant
+/// on that tier had nothing to quote.
+pub const PLAN_MANAGED: SubscriptionPlan = SubscriptionPlan {
+    id: "managed",
+    amount_sats: PLAN_MANAGED_AMOUNT_SATS,
+    tier: "managed",
+    usd_cents: PLAN_MANAGED_USD_CENTS,
+};
 
 pub fn plan_by_id(id: &str) -> Option<SubscriptionPlan> {
     match id {
         "starter" => Some(PLAN_STARTER),
         "indie" => Some(PLAN_INDIE),
+        "managed" => Some(PLAN_MANAGED),
+        "managed_base" => Some(PLAN_MANAGED), // price-book name for the same rung
         "business" => Some(PLAN_BUSINESS),
         "pro" => Some(PLAN_PRO), // legacy alias
         "enterprise" => Some(PLAN_ENTERPRISE),
@@ -1420,12 +1439,17 @@ mod tests {
 
     #[test]
     fn sats_mode_quotes_the_paid_plans_that_otherwise_503() {
-        // PLAN_INDIE and PLAN_BUSINESS are the only two plans carrying a USD
-        // target, and were therefore the two that returned 503 while no
-        // BILLING_BTC_USD_REFERENCE was configured. Under sats pricing they
-        // quote their own floor instead.
+        // Every plan carries a USD target now, so every plan would 503 while no
+        // BILLING_BTC_USD_REFERENCE is configured. Under sats pricing they quote
+        // their own declared floor instead.
         let s = svc(false, 0).with_pricing(PricingMode::Legacy);
-        for plan in [PLAN_INDIE, PLAN_BUSINESS] {
+        for plan in [
+            PLAN_STARTER,
+            PLAN_INDIE,
+            PLAN_MANAGED,
+            PLAN_BUSINESS,
+            PLAN_ENTERPRISE,
+        ] {
             assert!(plan.usd_cents.is_some());
             assert_eq!(s.monthly_sats(plan).unwrap(), plan.amount_sats);
         }
@@ -2010,18 +2034,60 @@ mod tests {
 
     #[test]
     fn usd_target_converts_to_sats_with_buffer_and_rounds_up() {
-        // At $45,914 with a 300 bps buffer the issue targets are ~65,057 and
-        // ~222,090 sats; we round up so the business is never short-changed.
-        assert_eq!(
-            sats_for_usd_cents(PLAN_INDIE_USD_CENTS.unwrap(), 4_591_400, 300),
-            Some(65_057)
-        );
-        assert_eq!(
-            sats_for_usd_cents(PLAN_BUSINESS_USD_CENTS.unwrap(), 4_591_400, 300),
-            Some(222_090)
-        );
+        // At $45,914 with a 300 bps buffer, one row per rung of the price book.
+        // Rounding up means the business is never short-changed by truncation.
+        for (target, expected) in [
+            (PLAN_STARTER_USD_CENTS, 42_624),      // $19
+            (PLAN_INDIE_USD_CENTS, 222_090),       // $99
+            (PLAN_MANAGED_USD_CENTS, 448_665),     // $200
+            (PLAN_BUSINESS_USD_CENTS, 670_755),    // $299
+            (PLAN_ENTERPRISE_USD_CENTS, 6_729_974), // $3,000 floor
+        ] {
+            assert_eq!(
+                sats_for_usd_cents(target.unwrap(), 4_591_400, 300),
+                Some(expected),
+                "target {target:?} must convert to {expected} sats"
+            );
+        }
         assert_eq!(sats_for_usd_cents(1, 3, 0), Some(33_333_334));
         assert_eq!(sats_for_usd_cents(100, 0, 300), None);
+    }
+
+    /// The ladder the price book publishes, in cents. A silent disagreement
+    /// here is how indie came to be charged $29 against a $99 book price.
+    #[test]
+    fn usd_targets_match_the_price_book_ladder() {
+        assert_eq!(
+            [
+                ("starter", PLAN_STARTER.usd_cents),
+                ("indie", PLAN_INDIE.usd_cents),
+                ("managed_base", PLAN_MANAGED.usd_cents),
+                ("business", PLAN_BUSINESS.usd_cents),
+                ("enterprise", PLAN_ENTERPRISE.usd_cents),
+            ],
+            [
+                ("starter", Some(1_900)),
+                ("indie", Some(9_900)),
+                ("managed_base", Some(20_000)),
+                ("business", Some(29_900)),
+                ("enterprise", Some(300_000)),
+            ],
+            "ops/commercial/price_book.v1.json is the source; this table mirrors it"
+        );
+        // Every plan carries a target, so no plan can silently fall back to a
+        // stale sats floor.
+        for plan in [
+            PLAN_STARTER,
+            PLAN_INDIE,
+            PLAN_MANAGED,
+            PLAN_BUSINESS,
+            PLAN_ENTERPRISE,
+            PLAN_PRO,
+        ] {
+            assert!(plan.usd_cents.is_some(), "{} has no USD target", plan.id);
+        }
+        assert_eq!(plan_by_id("managed_base"), Some(PLAN_MANAGED));
+        assert_eq!(plan_by_id("managed"), Some(PLAN_MANAGED));
     }
 
     fn usd_svc(
@@ -2051,12 +2117,12 @@ mod tests {
         let s = usd_svc(4_591_400, 300, 0, false);
         let q = s.quote_response(PLAN_INDIE, Term::Monthly).unwrap();
         assert_eq!(q.plan, "indie");
-        assert_eq!(q.monthly_sats, 65_057);
-        assert_eq!(q.monthly_usd_cents, 2_900);
+        assert_eq!(q.monthly_sats, 222_090);
+        assert_eq!(q.monthly_usd_cents, 9_900);
         assert_eq!(q.fx_rate_usd_per_btc, 4_591_400);
         assert!(q.quote_expires_at >= now_secs());
         // The pre-existing field keeps its shape and is still populated.
-        assert_eq!(q.prepay_sats, 65_057);
+        assert_eq!(q.prepay_sats, 222_090);
     }
 
     #[test]
@@ -2076,10 +2142,17 @@ mod tests {
             s.quote_response(PLAN_BUSINESS, Term::Monthly).unwrap_err(),
             BillingError::PricingUnavailable
         );
-        // Plans without a USD target keep their canonical sats amount.
-        let enterprise = s.quote_response(PLAN_ENTERPRISE, Term::Monthly).unwrap();
-        assert_eq!(enterprise.monthly_sats, PLAN_ENTERPRISE_AMOUNT_SATS);
-        assert_eq!(enterprise.fx_rate_usd_per_btc, 0);
+        // Enterprise used to be exempt and quoted its 1,000,000 sats floor
+        // (~$900), a third of the published floor. It now fails closed too:
+        // charging a stale sats number is worse than refusing the quote.
+        for plan in [PLAN_STARTER, PLAN_MANAGED, PLAN_ENTERPRISE] {
+            assert_eq!(
+                s.quote_response(plan, Term::Monthly).unwrap_err(),
+                BillingError::PricingUnavailable,
+                "{} must fail closed rather than quote its sats floor",
+                plan.id
+            );
+        }
     }
 
     #[tokio::test]
