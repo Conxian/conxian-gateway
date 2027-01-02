@@ -4,20 +4,20 @@ url = "https://github.com/RustSec/advisory-db.git"
 stale = false
 
 [advisories]
-# Ignore the tracing-subscriber vulnerability (RUSTSEC-2025-0055)
-# because it's a deep dependency of risc0/ark-relations.
-# Ignore unmaintained transitive proc-macro dependencies used by
-# Arkworks (ark-crypto-primitives, ark-ff) and RISC Zero (risc0-*).
-# Ignore crypto-bigint 0.5.5 (RUSTSEC-2026-0387): deep transitive dep
-# (bitcoin 0.32 -> k256/ecdsa 0.13 -> elliptic-curve 0.13 -> crypto-bigint 0.5).
-# Fixing it requires the deferred bitcoin 0.32->0.33 crate upgrade (#318).
+# Single retained exception, verified with cargo-audit 0.22.2 on 2027-01-02.
+#
+# RUSTSEC-2026-0387 (crypto-bigint <0.7.6, timing variability) is the ONLY advisory
+# that fails the build for this lockfile. It is a deep transitive dependency
+#   crypto-bigint 0.5.5 <- elliptic-curve 0.13 <- k256/ecdsa 0.13 <- bitcoin 0.32
+# and no patched release exists yet (blocked on an upstream k256 ^0.14 /
+# crypto-bigint >=0.7.6 release). Tracked in Conxian/conxian-business#1514.
+#
+# Everything else previously listed here was removed as stale or over-suppressing:
+#   - tracing-subscriber (RUSTSEC-2025-0055) and RUSTSEC-2026-0285/0098/0099/0220 no
+#     longer match the lockfile.
+#   - derivative (RUSTSEC-2024-0388) and paste (RUSTSEC-2024-0436) are now surfaced as
+#     "unmaintained" WARNINGS, which do not fail the build, so suppressing them hid a
+#     real signal for no reason.
 ignore = [
-    "RUSTSEC-2025-0055",
-    "RUSTSEC-2024-0388",
-    "RUSTSEC-2024-0436",
-    "RUSTSEC-2026-0285",
-    "RUSTSEC-2026-0098",
-    "RUSTSEC-2026-0099",
-    "RUSTSEC-2026-0220",
     "RUSTSEC-2026-0387",
 ]
